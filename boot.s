@@ -4,7 +4,8 @@
 
 MBALIGN  equ 1 << 0
 MEMINFO  equ 1 << 1
-FLAGS    equ MBALIGN | MEMINFO
+VIDINFO  equ 1 << 2
+FLAGS    equ MBALIGN | MEMINFO | VIDINFO
 MAGIC    equ 0x1BADB002
 CHECKSUM equ -(MAGIC + FLAGS)
 
@@ -22,6 +23,12 @@ align 4
     dd 0                         ; load_end_addr
     dd 0                         ; bss_end_addr
     dd 0                         ; entry_addr
+
+    ; Request a 32-bit linear framebuffer at any available resolution.
+    dd 0                         ; mode_type: graphics
+    dd 0                         ; width: any
+    dd 0                         ; height: any
+    dd 32                        ; depth
 
 section .bss
 align 16
