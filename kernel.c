@@ -68,6 +68,7 @@ static int window_y = (SCREEN_HEIGHT - WINDOW_HEIGHT) / 2;
 static int cursor_x = SCREEN_WIDTH / 2;
 static int cursor_y = SCREEN_HEIGHT / 2;
 static int dragging_window;
+static int mouse_available;
 static int drag_offset_x;
 static int drag_offset_y;
 
@@ -365,7 +366,9 @@ static void draw_desktop(void)
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
     draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
     draw_text(132, TASKBAR_Y + 19, "AETHEROS PIXEL DESKTOP", COLOR_CYAN, 1);
-    draw_text(870, TASKBAR_Y + 19, "MOUSE READY", COLOR_MUTED, 1);
+    draw_text(870, TASKBAR_Y + 19,
+              mouse_available ? "MOUSE READY" : "NO MOUSE",
+              COLOR_MUTED, 1);
 }
 
 
@@ -549,13 +552,13 @@ void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
         halt_forever();
     }
 
-    serial_text("Framebuffer accepted. Drawing interactive desktop...\r\n");
-    redraw_desktop();
-    if (mouse_init()) {
+    serial_text("Framebuffer accepted. Initializing PS/2 mouse...\r\n");
+    mouse_available = mouse_init();
+    if (mouse_available)
         serial_text("PS/2 mouse initialized. Drag the window title bar.\r\n");
-    } else {
+    else
         serial_text("PS/2 mouse initialization failed; desktop remains static.\r\n");
-    }
+    redraw_desktop();
     for (;;) {
         mouse_poll();
         __asm__ volatile ("pause");
