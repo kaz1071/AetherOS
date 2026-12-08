@@ -172,6 +172,38 @@ static void put_pixel(uint32_t x, uint32_t y, uint32_t rgb)
     }
 }
 
+/* Read a framebuffer pixel and convert its VBE bitfields back to RGB888. */
+static uint8_t unpack_channel(uint32_t packed, uint8_t size, uint8_t position)
+{
+    uint32_t maximum;
+    uint32_t value;
+    if (size == 0 || size > 8 || position >= 32 ||
+        (uint32_t)size + position > 32)
+        return 0;
+    maximum = (1u << size) - 1u;
+    value = (packed >> position) & maximum;
+    return (uint8_t)((value * 255u + maximum / 2u) / maximum);
+}
+
+static uint32_t get_pixel(uint32_t x, uint32_t y)
+{
+    volatile uint8_t *pixel;
+    uint32_t packed;
+    if (x >= fb.width || y >= fb.height)
+        return 0;
+
+    pixel = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
+    packed = (uint32_t)pixel[0] |
+             ((uint32_t)pixel[1] << 8) |
+             ((uint32_t)pixel[2] << 16);
+    if (fb.bpp == 32)
+        packed |= ((uint32_t)pixel[3] << 24);
+
+    return ((uint32_t)unpack_channel(packed, fb.red_size, fb.red_pos) << 16) |
+           ((uint32_t)unpack_channel(packed, fb.green_size, fb.green_pos) << 8) |
+           (uint32_t)unpack_channel(packed, fb.blue_size, fb.blue_pos);
+}
+
 static void fill_rect(int x, int y, int width, int height, uint32_t rgb)
 {
     int px, py;
