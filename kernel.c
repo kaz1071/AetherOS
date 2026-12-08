@@ -1,380 +1,282 @@
 /*
- * kernel.c - AetherOS: a tiny neon-colored OS with a keyboard shell.
- * No libraries are available here (there is no OS under us yet!),
- * so we write everything ourselves.
+ * kernel.c - AetherOS framebuffer desktop.
+ *
+ * GRUB supplies a Multiboot v1 information structure containing a VBE
+ * linear-framebuffer address, pitch, dimensions, pixel depth, and RGB masks.
+ * This kernel deliberately does not use VGA text memory at 0xB8000.
  */
 
-#include <stdint.h>   /* gives us uint8_t, uint16_t, etc. (works without an OS) */
+#include <stdint.h>
 
-/* ------------------------------------------------------------------ */
-/* 1. Talking to hardware ports                                        */
-/* ------------------------------------------------------------------ */
+#define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
+#define MULTIBOOT_INFO_FRAMEBUFFER (1u << 12)
+#define FRAMEBUFFER_TYPE_RGB 1u
+#define SCREEN_WIDTH  1024u
+#define SCREEN_HEIGHT 768u
 
-/* Send one byte to a hardware port (like writing a note to a device). */
-static inline void outb(uint16_t port, uint8_t value)
+/* Multiboot v1 information structure, through its framebuffer fields. */
+typedef struct __attribute__((packed)) {
+    uint32_t flags;
+    uint32_t mem_lower;
+    uint32_t mem_upper;
+    uint32_t boot_device;
+    uint32_t cmdline;
+    uint32_t mods_count;
+    uint32_t mods_addr;
+    uint32_t syms[4];
+    uint32_t mmap_length;
+    uint32_t mmap_addr;
+    uint32_t drives_length;
+    uint32_t drives_addr;
+    uint32_t config_table;
+    uint32_t boot_loader_name;
+    uint32_t apm_table;
+    uint32_t vbe_control_info;
+    uint32_t vbe_mode_info;
+    uint16_t vbe_mode;
+    uint16_t vbe_interface_seg;
+    uint16_t vbe_interface_off;
+    uint16_t vbe_interface_len;
+    uint64_t framebuffer_addr;
+    uint32_t framebuffer_pitch;
+    uint32_t framebuffer_width;
+    uint32_t framebuffer_height;
+    uint8_t framebuffer_bpp;
+    uint8_t framebuffer_type;
+    uint8_t color_info[6]; /* red pos/size, green pos/size, blue pos/size */
+} multiboot_info_t;
+
+typedef struct {
+    volatile uint8_t *memory;
+    uint32_t pitch;
+    uint32_t width;
+    uint32_t height;
+    uint8_t red_pos, red_size;
+    uint8_t green_pos, green_size;
+    uint8_t blue_pos, blue_size;
+} framebuffer_t;
+
+static framebuffer_t fb;
+
+/* Cyberpunk palette (RGB888). */
+#define COLOR_BG       0x0D0221u
+#define COLOR_PANEL    0x160B2Du
+#define COLOR_BAR      0x190A32u
+#define COLOR_CYAN     0x00F5D4u
+#define COLOR_MAGENTA  0xFF007Fu
+#define COLOR_WHITE    0xEDE7FFu
+#define COLOR_MUTED    0x9B8EBDu
+
+static void halt_forever(void)
 {
-    __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
+    for (;;) __asm__ volatile ("cli; hlt");
 }
 
-/* Read one byte from a hardware port. */
-static inline uint8_t inb(uint16_t port)
+/* Scale an 8-bit channel into the bitfield supplied by the VBE mode. */
+static uint32_t pack_channel(uint8_t value, uint8_t size, uint8_t position)
 {
-    uint8_t value;
-    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
-    return value;
+    uint32_t maximum;
+    if (size == 0 || size > 8 || position >= 32 || (uint32_t)size + position > 32)
+        return 0;
+    maximum = (1u << size) - 1u;
+    return (((uint32_t)value * maximum + 127u) / 255u) << position;
 }
 
-/* ------------------------------------------------------------------ */
-/* 2. The screen (VGA text mode)                                       */
-/* ------------------------------------------------------------------ */
+static uint32_t pack_rgb(uint32_t rgb)
+{
+    uint8_t red = (uint8_t)(rgb >> 16);
+    uint8_t green = (uint8_t)(rgb >> 8);
+    uint8_t blue = (uint8_t)rgb;
 
-#define VGA_MEMORY ((volatile uint16_t *)0xB8000)  /* screen lives here in memory */
-#define WIDTH  80
-#define HEIGHT 25
+    return pack_channel(red, fb.red_size, fb.red_pos) |
+           pack_channel(green, fb.green_size, fb.green_pos) |
+           pack_channel(blue, fb.blue_size, fb.blue_pos);
+}
 
-/* The 16 color numbers the screen understands. */
-enum {
-    BLACK = 0, BLUE = 1, GREEN = 2, CYAN = 3, RED = 4, MAGENTA = 5,
-    BROWN = 6, LIGHT_GREY = 7, DARK_GREY = 8, LIGHT_BLUE = 9,
-    LIGHT_GREEN = 10, LIGHT_CYAN = 11, LIGHT_RED = 12,
-    LIGHT_MAGENTA = 13, YELLOW = 14, WHITE = 15
+static void put_pixel(uint32_t x, uint32_t y, uint32_t rgb)
+{
+    volatile uint32_t *row;
+    if (x >= fb.width || y >= fb.height)
+        return;
+
+    row = (volatile uint32_t *)(fb.memory + y * fb.pitch);
+    row[x] = pack_rgb(rgb);
+}
+
+static void fill_rect(int x, int y, int width, int height, uint32_t rgb)
+{
+    int px, py;
+    if (width <= 0 || height <= 0)
+        return;
+
+    for (py = y; py < y + height; ++py)
+        for (px = x; px < x + width; ++px)
+            if (px >= 0 && py >= 0)
+                put_pixel((uint32_t)px, (uint32_t)py, rgb);
+}
+
+static void draw_hline(int x, int y, int width, uint32_t rgb)
+{
+    fill_rect(x, y, width, 1, rgb);
+}
+
+static void draw_outline(int x, int y, int width, int height,
+                         int thickness, uint32_t rgb)
+{
+    fill_rect(x, y, width, thickness, rgb);
+    fill_rect(x, y + height - thickness, width, thickness, rgb);
+    fill_rect(x, y, thickness, height, rgb);
+    fill_rect(x + width - thickness, y, thickness, height, rgb);
+}
+
+/* Compact 5x7 uppercase font: A-Z, 0-9, space, dash, colon, period. */
+static const uint8_t font[40][7] = {
+    {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
+    {14,17,16,16,16,17,14}, {30,17,17,17,17,17,30},
+    {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
+    {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17},
+    {14,4,4,4,4,4,14}, {7,2,2,2,18,18,12},
+    {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
+    {17,27,21,21,17,17,17}, {17,25,21,19,17,17,17},
+    {14,17,17,17,17,17,14}, {30,17,17,30,16,16,16},
+    {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
+    {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4},
+    {17,17,17,17,17,17,14}, {17,17,17,17,17,10,4},
+    {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
+    {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
+    {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14},
+    {14,17,1,2,4,8,31}, {30,1,1,14,1,1,30},
+    {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
+    {14,16,16,30,17,17,14}, {31,1,2,4,8,8,8},
+    {14,17,17,14,17,17,14}, {14,17,17,15,1,1,14},
+    {0,0,0,0,0,0,0}, {0,0,0,31,0,0,0},
+    {0,4,4,0,4,4,0}, {0,0,0,0,0,6,6}
 };
 
-static int cursor_x = 0;   /* which column we are writing to */
-static int cursor_y = 0;   /* which row we are writing to */
-static uint8_t color = (BLACK << 4) | LIGHT_CYAN;  /* background<<4 | text color */
-
-/* Change the real color of a color number, so we get TRUE neon colors.
- * red, green, blue go from 0 (none) to 63 (full). */
-static void set_palette(int color_number, uint8_t r, uint8_t g, uint8_t b)
+static int glyph_index(char c)
 {
-    /* On VGA, colors 0-7 use slots 0-7, and colors 8-15 use slots 56-63. */
-    uint8_t slot = (color_number < 8) ? color_number : (56 + color_number - 8);
-    outb(0x3C8, slot);   /* choose which slot to edit */
-    outb(0x3C9, r);      /* then send red, green, blue */
-    outb(0x3C9, g);
-    outb(0x3C9, b);
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= '0' && c <= '9') return 26 + c - '0';
+    if (c == ' ') return 36;
+    if (c == '-') return 37;
+    if (c == ':') return 38;
+    if (c == '.') return 39;
+    return 36;
 }
 
-/* Give the OS its neon look. */
-static void setup_neon_palette(void)
+static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
 {
-    set_palette(BLACK,         3,  0,  8);   /* deep dark purple background */
-    set_palette(LIGHT_CYAN,    0, 63, 63);   /* neon cyan */
-    set_palette(LIGHT_MAGENTA, 63, 0, 50);   /* hot pink */
-    set_palette(LIGHT_GREEN,  14, 63,  0);   /* neon green */
-    set_palette(YELLOW,       63, 58,  0);   /* neon yellow */
-    set_palette(LIGHT_BLUE,   10, 25, 63);   /* electric blue */
-    set_palette(DARK_GREY,    25, 20, 35);   /* soft purple-grey */
-}
-
-/* Move the blinking cursor to match cursor_x and cursor_y. */
-static void update_cursor(void)
-{
-    uint16_t pos = cursor_y * WIDTH + cursor_x;
-    outb(0x3D4, 0x0F);
-    outb(0x3D5, (uint8_t)(pos & 0xFF));
-    outb(0x3D4, 0x0E);
-    outb(0x3D5, (uint8_t)((pos >> 8) & 0xFF));
-}
-
-/* Put one character + color into one spot on the screen.
- * Each screen cell is 16 bits: low 8 = the letter, high 8 = the color. */
-static void put_at(char c, uint8_t col, int x, int y)
-{
-    VGA_MEMORY[y * WIDTH + x] = (uint16_t)c | ((uint16_t)col << 8);
-}
-
-/* Erase the whole screen and put the cursor at the top-left. */
-static void clear_screen(void)
-{
-    for (int y = 0; y < HEIGHT; y++)
-        for (int x = 0; x < WIDTH; x++)
-            put_at(' ', color, x, y);
-    cursor_x = 0;
-    cursor_y = 0;
-    update_cursor();
-}
-
-/* Move everything up one row to make room at the bottom. */
-static void scroll(void)
-{
-    for (int y = 1; y < HEIGHT; y++)
-        for (int x = 0; x < WIDTH; x++)
-            VGA_MEMORY[(y - 1) * WIDTH + x] = VGA_MEMORY[y * WIDTH + x];
-    for (int x = 0; x < WIDTH; x++)
-        put_at(' ', color, x, HEIGHT - 1);
-    cursor_y = HEIGHT - 1;
-}
-
-/* Print one character, handling new lines and backspace. */
-static void putchar(char c)
-{
-    if (c == '\n') {
-        cursor_x = 0;
-        cursor_y++;
-    } else if (c == '\b') {
-        if (cursor_x > 0) {
-            cursor_x--;
-            put_at(' ', color, cursor_x, cursor_y);
+    int origin_x = x;
+    while (*text) {
+        char c = *text++;
+        if (c == '\n') {
+            y += 9 * scale;
+            x = origin_x;
+            continue;
         }
-    } else {
-        put_at(c, color, cursor_x, cursor_y);
-        cursor_x++;
-    }
-    if (cursor_x >= WIDTH) {      /* ran off the right edge: wrap to next line */
-        cursor_x = 0;
-        cursor_y++;
-    }
-    if (cursor_y >= HEIGHT)       /* ran off the bottom: scroll */
-        scroll();
-    update_cursor();
-}
-
-/* Print a whole string (text ending in a 0 byte). */
-static void print(const char *s)
-{
-    while (*s) {
-        putchar(*s);
-        s++;
+        {
+            int index = glyph_index(c);
+            int row, col;
+            for (row = 0; row < 7; ++row)
+                for (col = 0; col < 5; ++col)
+                    if (font[index][row] & (1u << (4 - col)))
+                        fill_rect(x + col * scale, y + row * scale,
+                                  scale, scale, rgb);
+        }
+        x += 6 * scale;
     }
 }
 
-/* Print a string in a specific text color, then switch back. */
-static void print_color(const char *s, uint8_t text_color)
+/* Validate the bootloader data before touching the framebuffer. */
+static int framebuffer_init(uint32_t magic, uint32_t info_address)
 {
-    uint8_t old = color;
-    color = (color & 0xF0) | text_color;   /* keep background, change text */
-    print(s);
-    color = old;
-}
+    const multiboot_info_t *info;
+    if (magic != MULTIBOOT_BOOTLOADER_MAGIC || info_address == 0)
+        return 0;
 
-/* ------------------------------------------------------------------ */
-/* 3. Small string helpers (we have no standard library!)              */
-/* ------------------------------------------------------------------ */
+    info = (const multiboot_info_t *)info_address;
+    if (!(info->flags & MULTIBOOT_INFO_FRAMEBUFFER))
+        return 0;
+    if (info->framebuffer_type != FRAMEBUFFER_TYPE_RGB ||
+        info->framebuffer_bpp != 32)
+        return 0;
+    if (info->framebuffer_width != SCREEN_WIDTH ||
+        info->framebuffer_height != SCREEN_HEIGHT ||
+        info->framebuffer_pitch < SCREEN_WIDTH * 4u)
+        return 0;
+    /* Paging is not enabled yet, so this 32-bit kernel needs a <=4 GiB address. */
+    if ((info->framebuffer_addr >> 32) != 0 || info->framebuffer_addr == 0)
+        return 0;
 
-/* Returns 1 if the two strings are exactly the same, otherwise 0. */
-static int str_equal(const char *a, const char *b)
-{
-    while (*a && *b) {
-        if (*a != *b) return 0;
-        a++;
-        b++;
-    }
-    return *a == *b;
-}
+    fb.memory = (volatile uint8_t *)(uint32_t)info->framebuffer_addr;
+    fb.pitch = info->framebuffer_pitch;
+    fb.width = info->framebuffer_width;
+    fb.height = info->framebuffer_height;
+    fb.red_pos = info->color_info[0];
+    fb.red_size = info->color_info[1];
+    fb.green_pos = info->color_info[2];
+    fb.green_size = info->color_info[3];
+    fb.blue_pos = info->color_info[4];
+    fb.blue_size = info->color_info[5];
 
-/* Returns 1 if "text" begins with "start", otherwise 0. */
-static int str_starts_with(const char *text, const char *start)
-{
-    while (*start) {
-        if (*text != *start) return 0;
-        text++;
-        start++;
-    }
+    if (fb.red_size == 0 || fb.green_size == 0 || fb.blue_size == 0)
+        return 0;
     return 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* System information (shown only when the sysinfo command is used)     */
-/* ------------------------------------------------------------------ */
-
-#define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
-static uint32_t boot_mem_lower_kb = 0;
-static uint32_t boot_mem_upper_kb = 0;
-
-static void print_number(uint32_t value)
+static void draw_desktop(void)
 {
-    char digits[10];
-    int count = 0;
-    if (value == 0) { putchar('0'); return; }
-    while (value && count < 10) {
-        digits[count++] = (char)('0' + value % 10);
-        value /= 10;
+    const int win_w = 720;
+    const int win_h = 430;
+    const int win_x = (SCREEN_WIDTH - win_w) / 2;
+    const int win_y = 205;
+
+    /* Full-screen midnight-purple desktop. */
+    fill_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, COLOR_BG);
+
+    /* Subtle scanlines create texture without obscuring the interface. */
+    {
+        uint32_t y;
+        for (y = 120; y < SCREEN_HEIGHT; y += 4)
+            draw_hline(0, (int)y, SCREEN_WIDTH, 0x10062Au);
     }
-    while (count) putchar(digits[--count]);
+
+    /* Top status bar: magenta upper glow and cyan lower edge. */
+    fill_rect(0, 0, SCREEN_WIDTH, 76, COLOR_BAR);
+    fill_rect(0, 0, SCREEN_WIDTH, 2, COLOR_MAGENTA);
+    fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
+    fill_rect(0, 70, SCREEN_WIDTH, 2, 0x007B70u);
+    fill_rect(0, 73, SCREEN_WIDTH, 3, COLOR_CYAN);
+    draw_text(30, 25, "AETHEROS", COLOR_CYAN, 3);
+    draw_text(735, 31, "VBE 1024X768X32", COLOR_WHITE, 2);
+
+    /* Layered outer edges simulate a soft neon glow. */
+    draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
+    draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
+    fill_rect(win_x, win_y, win_w, win_h, COLOR_PANEL);
+    draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
+    fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x21103Cu);
+    draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
+
+    /* Window title and desktop information. */
+    draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 2);
+    draw_text(win_x + 42, win_y + 112, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 3);
+    draw_text(win_x + 42, win_y + 184, "1024 X 768 / 32-BIT", COLOR_WHITE, 2);
+    draw_text(win_x + 42, win_y + 232, "MULTIBOOT VBE FRAMEBUFFER", COLOR_MUTED, 2);
+
+    /* Neon activity indicator along the bottom of the window. */
+    fill_rect(win_x + 42, win_y + 330, 180, 5, COLOR_CYAN);
+    fill_rect(win_x + 230, win_y + 330, 110, 5, COLOR_MAGENTA);
+    fill_rect(win_x + 348, win_y + 330, 290, 5, 0x56305Fu);
+    draw_text(win_x + 42, win_y + 365, "SYSTEM ONLINE", COLOR_CYAN, 1);
+    draw_text(win_x + win_w - 170, win_y + 365, "PIXEL GRAPHICS", COLOR_MAGENTA, 1);
 }
-
-static void print_cpu_info(void)
-{
-    uint32_t a, b, c, d;
-    char vendor[13];
-    __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0), "c"(0));
-    vendor[0]=(char)b; vendor[1]=(char)(b>>8); vendor[2]=(char)(b>>16); vendor[3]=(char)(b>>24);
-    vendor[4]=(char)d; vendor[5]=(char)(d>>8); vendor[6]=(char)(d>>16); vendor[7]=(char)(d>>24);
-    vendor[8]=(char)c; vendor[9]=(char)(c>>8); vendor[10]=(char)(c>>16); vendor[11]=(char)(c>>24);
-    vendor[12]=0;
-    print(vendor);
-    if (a >= 1) {
-        __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
-        print(" (family ");
-        print_number(((a >> 8) & 0xF) + ((a >> 20) & 0xFF));
-        print(", model ");
-        print_number(((a >> 4) & 0xF) | (((a >> 16) & 0xF) << 4));
-        print(")");
-    }
-}
-
-static void show_sysinfo(void)
-{
-    print_color("          /\\\\\n", LIGHT_CYAN);
-    print_color("         /  \\\\\n", LIGHT_CYAN);
-    print_color("        / /\\\\ \\\\\n", LIGHT_CYAN);
-    print_color("       / /  \\\\ \\\\\n", LIGHT_MAGENTA);
-    print_color("      /_/____\\\\_\\\\\n", LIGHT_MAGENTA);
-    print_color("     A E T H E R\n\n", LIGHT_GREEN);
-    print_color("  OS:      ", LIGHT_MAGENTA); print("AetherOS 0.2\n");
-    print_color("  CPU:     ", LIGHT_MAGENTA); print_cpu_info(); print("\n");
-    print_color("  RAM:     ", LIGHT_MAGENTA);
-    if (boot_mem_lower_kb || boot_mem_upper_kb) {
-        print_number((boot_mem_lower_kb + 1024u + boot_mem_upper_kb) / 1024u);
-        print(" MB (Multiboot-reported)\n");
-    } else {
-        print("Unavailable (no Multiboot memory data)\n");
-    }
-    print_color("  Shell:   ", LIGHT_MAGENTA); print("Aether command shell\n");
-    print_color("  Build:   ", LIGHT_MAGENTA); print("32-bit x86 freestanding kernel\n");
-}
-
-/* ------------------------------------------------------------------ */
-/* 4. The keyboard                                                     */
-/* ------------------------------------------------------------------ */
-
-/* Maps a key's "scancode" number to the letter it types. */
-static const char scancode_normal[58] = {
-    0, 27, '1','2','3','4','5','6','7','8','9','0','-','=', '\b',
-    '\t', 'q','w','e','r','t','y','u','i','o','p','[',']', '\n',
-    0, 'a','s','d','f','g','h','j','k','l',';','\'','`',
-    0, '\\','z','x','c','v','b','n','m',',','.','/', 0,
-    '*', 0, ' '
-};
-
-/* Same thing, but when Shift is held down. */
-static const char scancode_shift[58] = {
-    0, 27, '!','@','#','$','%','^','&','*','(',')','_','+', '\b',
-    '\t', 'Q','W','E','R','T','Y','U','I','O','P','{','}', '\n',
-    0, 'A','S','D','F','G','H','J','K','L',':','"','~',
-    0, '|','Z','X','C','V','B','N','M','<','>','?', 0,
-    '*', 0, ' '
-};
-
-static int shift_held = 0;
-
-/* Wait until a key is typed, then return the character (0 if not a letter key). */
-static char read_key(void)
-{
-    while (1) {
-        /* Bit 0 of port 0x64 is 1 when a key is waiting for us. */
-        if (!(inb(0x64) & 1))
-            continue;
-
-        uint8_t code = inb(0x60);          /* read the scancode */
-
-        if (code == 0x2A || code == 0x36) { shift_held = 1; continue; } /* Shift down */
-        if (code == 0xAA || code == 0xB6) { shift_held = 0; continue; } /* Shift up */
-        if (code & 0x80) continue;         /* a key was RELEASED: ignore it */
-
-        if (code < 58) {
-            char c = shift_held ? scancode_shift[code] : scancode_normal[code];
-            if (c) return c;
-        }
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/* 5. The shell (where you type commands)                              */
-/* ------------------------------------------------------------------ */
-
-static uint8_t accent_colors[4] = { LIGHT_CYAN, LIGHT_MAGENTA, LIGHT_GREEN, YELLOW };
-static int accent_index = 0;
-
-static void show_banner(void)
-{
-    print_color("    _           _    _                   ___   ____  \n", LIGHT_MAGENTA);
-    print_color("   / \\     ___ | |_ | |__    ___  _ __  / _ \\ / ___| \n", LIGHT_MAGENTA);
-    print_color("  / _ \\   / _ \\| __|| '_ \\  / _ \\| '__|| | | |\\___ \\ \n", LIGHT_CYAN);
-    print_color(" / ___ \\ |  __/| |_ | | | ||  __/| |   | |_| | ___) |\n", LIGHT_CYAN);
-    print_color("/_/   \\_\\ \\___| \\__||_| |_| \\___||_|    \\___/ |____/ \n", LIGHT_GREEN);
-    print("\n");
-    print_color(" Welcome to AetherOS! Type ", LIGHT_GREY);
-    print_color("help", YELLOW);
-    print_color(" to see what I can do.\n\n", LIGHT_GREY);
-}
-
-static void run_command(const char *cmd)
-{
-    if (cmd[0] == 0) {
-        return;                              /* empty line: do nothing */
-    } else if (str_equal(cmd, "help")) {
-        print_color("Commands:\n", YELLOW);
-        print("  help     - show this list\n");
-        print("  clear    - clean the screen\n");
-        print("  about    - about AetherOS\n");
-        print("  sysinfo  - show system information\n");
-        print("  color    - switch the neon text color\n");
-        print("  echo hi  - print whatever you type after echo\n");
-        print("  reboot   - restart the computer\n");
-    } else if (str_equal(cmd, "clear")) {
-        clear_screen();
-    } else if (str_equal(cmd, "sysinfo")) {
-        show_sysinfo();
-    } else if (str_equal(cmd, "about")) {
-        print_color("AetherOS 0.1", LIGHT_MAGENTA);
-        print(" - built from scratch in C and Assembly.\n");
-    } else if (str_equal(cmd, "color")) {
-        accent_index = (accent_index + 1) % 4;
-        color = (BLACK << 4) | accent_colors[accent_index];
-        print("Color changed!\n");
-    } else if (str_starts_with(cmd, "echo ")) {
-        print(cmd + 5);                      /* skip the 5 characters "echo " */
-        print("\n");
-    } else if (str_equal(cmd, "reboot")) {
-        outb(0x64, 0xFE);                    /* tell the keyboard chip to reset the CPU */
-    } else {
-        print_color("Unknown command: ", LIGHT_RED);
-        print(cmd);
-        print("\n");
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/* 6. The main function - boot.asm jumps here                          */
-/* ------------------------------------------------------------------ */
 
 void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
 {
-    char line[80];       /* holds what you are currently typing */
-    int length = 0;
+    if (!framebuffer_init(multiboot_magic, multiboot_info_addr))
+        halt_forever();
 
-    setup_neon_palette();
-    if (multiboot_magic == MULTIBOOT_BOOTLOADER_MAGIC && multiboot_info_addr) {
-        const uint32_t *mb = (const uint32_t *)multiboot_info_addr;
-        if (mb[0] & 1u) { boot_mem_lower_kb = mb[1]; boot_mem_upper_kb = mb[2]; }
-    }
-    clear_screen();
-    show_banner();
-
-    while (1) {
-        print_color("aether> ", LIGHT_MAGENTA);
-        length = 0;
-
-        while (1) {
-            char c = read_key();
-
-            if (c == '\n') {                 /* Enter pressed: run the command */
-                putchar('\n');
-                line[length] = 0;            /* end the string with a 0 byte */
-                run_command(line);
-                break;
-            } else if (c == '\b') {          /* Backspace: delete last letter */
-                if (length > 0) {
-                    length--;
-                    putchar('\b');
-                }
-            } else if (c >= ' ' && length < 78) {   /* normal printable key */
-                line[length++] = c;
-                putchar(c);
-            }
-        }
-    }
+    draw_desktop();
+    halt_forever();
 }
