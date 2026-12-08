@@ -52,6 +52,7 @@ typedef struct {
     uint32_t pitch;
     uint32_t width;
     uint32_t height;
+    uint8_t bpp;
     uint8_t red_pos, red_size;
     uint8_t green_pos, green_size;
     uint8_t blue_pos, blue_size;
@@ -159,9 +160,9 @@ static void put_pixel(uint32_t x, uint32_t y, uint32_t rgb)
     if (x >= fb.width || y >= fb.height)
         return;
 
-    pixel = fb.memory + y * fb.pitch + x * (fb.pitch / fb.width);
+    pixel = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
     packed = pack_rgb(rgb);
-    if (fb.pitch / fb.width == 3u) {
+    if (fb.bpp == 24) {
         pixel[0] = (uint8_t)packed;
         pixel[1] = (uint8_t)(packed >> 8);
         pixel[2] = (uint8_t)(packed >> 16);
@@ -296,6 +297,7 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
     fb.pitch = info->framebuffer_pitch;
     fb.width = info->framebuffer_width;
     fb.height = info->framebuffer_height;
+    fb.bpp = info->framebuffer_bpp;
     fb.red_pos = info->color_info[0];
     fb.red_size = info->color_info[1];
     fb.green_pos = info->color_info[2];
@@ -458,8 +460,8 @@ static int cursor_is_drawn;
 
 static uint32_t get_pixel(uint32_t x, uint32_t y)
 {
-    volatile uint8_t *pixel = fb.memory + y * fb.pitch + x * (fb.pitch / fb.width);
-    if (fb.pitch / fb.width == 3u)
+    volatile uint8_t *pixel = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
+    if (fb.bpp == 24)
         return (uint32_t)pixel[0] | ((uint32_t)pixel[1] << 8) |
                ((uint32_t)pixel[2] << 16);
     return *(volatile uint32_t *)pixel;
@@ -477,9 +479,16 @@ static void restore_mouse_cursor(void)
             int y = cursor_saved_y + row;
             if (x >= 0 && y >= 0 &&
                 x < (int)fb.width && y < (int)fb.height) {
-                volatile uint32_t *dst =
-                    (volatile uint32_t *)(fb.memory + (uint32_t)y * fb.pitch);
-                dst[x] = cursor_saved[row][col];
+                volatile uint8_t *dst =
+                    fb.memory + (uint32_t)y * fb.pitch + (uint32_t)x * (fb.bpp / 8u);
+                uint32_t saved = cursor_saved[row][col];
+                if (fb.bpp == 24) {
+                    dst[0] = (uint8_t)saved;
+                    dst[1] = (uint8_t)(saved >> 8);
+                    dst[2] = (uint8_t)(saved >> 16);
+                } else {
+                    *(volatile uint32_t *)dst = saved;
+                }
             }
         }
     }
