@@ -229,7 +229,7 @@ static void draw_desktop(void)
     const int win_w = 720;
     const int win_h = 430;
     const int win_x = (SCREEN_WIDTH - win_w) / 2;
-    const int win_y = 205;
+    const int win_y = (SCREEN_HEIGHT - win_h) / 2;
 
     /* Full-screen midnight-purple desktop. */
     fill_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, COLOR_BG);
