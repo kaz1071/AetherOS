@@ -58,6 +58,19 @@ typedef struct {
 
 static framebuffer_t fb;
 
+#define WINDOW_WIDTH 720
+#define WINDOW_HEIGHT 430
+#define TASKBAR_HEIGHT 48
+#define TASKBAR_Y (SCREEN_HEIGHT - TASKBAR_HEIGHT)
+
+static int window_x = (SCREEN_WIDTH - WINDOW_WIDTH) / 2;
+static int window_y = (SCREEN_HEIGHT - WINDOW_HEIGHT) / 2;
+static int cursor_x = SCREEN_WIDTH / 2;
+static int cursor_y = SCREEN_HEIGHT / 2;
+static int dragging_window;
+static int drag_offset_x;
+static int drag_offset_y;
+
 /* COM1 serial diagnostics: visible in QEMU with -serial stdio. */
 static void serial_out(uint16_t port, uint8_t value)
 {
@@ -299,10 +312,10 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
 
 static void draw_desktop(void)
 {
-    const int win_w = 720;
-    const int win_h = 430;
-    const int win_x = (SCREEN_WIDTH - win_w) / 2;
-    const int win_y = (SCREEN_HEIGHT - win_h) / 2;
+    const int win_w = WINDOW_WIDTH;
+    const int win_h = WINDOW_HEIGHT;
+    const int win_x = window_x;
+    const int win_y = window_y;
 
     /* Full-screen midnight-purple desktop. */
     fill_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, COLOR_BG);
@@ -335,7 +348,7 @@ static void draw_desktop(void)
     draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 2);
     draw_text(win_x + 42, win_y + 112, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 3);
     draw_text(win_x + 42, win_y + 184, "1024 X 768 / 32-BIT", COLOR_WHITE, 2);
-    draw_text(win_x + 42, win_y + 232, "MULTIBOOT VBE FRAMEBUFFER", COLOR_MUTED, 2);
+    draw_text(win_x + 42, win_y + 232, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 2);
 
     /* Neon activity indicator along the bottom of the window. */
     fill_rect(win_x + 42, win_y + 330, 180, 5, COLOR_CYAN);
@@ -343,6 +356,179 @@ static void draw_desktop(void)
     fill_rect(win_x + 348, win_y + 330, 290, 5, 0x56305Fu);
     draw_text(win_x + 42, win_y + 365, "SYSTEM ONLINE", COLOR_CYAN, 1);
     draw_text(win_x + win_w - 170, win_y + 365, "PIXEL GRAPHICS", COLOR_MAGENTA, 1);
+
+    /* Bottom taskbar with a simple launcher button and system label. */
+    fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x190A32u);
+    fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, 2, COLOR_CYAN);
+    fill_rect(0, TASKBAR_Y + 2, SCREEN_WIDTH, 1, 0x00665Fu);
+    fill_rect(18, TASKBAR_Y + 9, 92, 29, 0x281044u);
+    draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
+    draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
+    draw_text(132, TASKBAR_Y + 19, "AETHEROS PIXEL DESKTOP", COLOR_CYAN, 1);
+    draw_text(870, TASKBAR_Y + 19, "MOUSE READY", COLOR_MUTED, 1);
+}
+
+
+/* Minimal polling PS/2 mouse driver (three-byte standard packets). */
+static int ps2_wait_input_clear(void)
+{
+    uint32_t timeout;
+    for (timeout = 0; timeout < 100000u; ++timeout)
+        if (!(serial_in(0x64) & 0x02))
+            return 1;
+    return 0;
+}
+
+static int ps2_wait_output_full(void)
+{
+    uint32_t timeout;
+    for (timeout = 0; timeout < 100000u; ++timeout)
+        if (serial_in(0x64) & 0x01)
+            return 1;
+    return 0;
+}
+
+static void ps2_command(uint8_t command)
+{
+    if (ps2_wait_input_clear())
+        serial_out(0x64, command);
+}
+
+static void ps2_data(uint8_t value)
+{
+    if (ps2_wait_input_clear())
+        serial_out(0x60, value);
+}
+
+static int ps2_read(uint8_t *value)
+{
+    if (!ps2_wait_output_full())
+        return 0;
+    *value = serial_in(0x60);
+    return 1;
+}
+
+static int mouse_send(uint8_t value)
+{
+    uint8_t response;
+    ps2_command(0xD4);             /* Next byte goes to the auxiliary device. */
+    ps2_data(value);
+    return ps2_read(&response) && response == 0xFA;
+}
+
+static int mouse_init(void)
+{
+    uint8_t config;
+    ps2_command(0xA8);             /* Enable auxiliary (mouse) port. */
+    ps2_command(0x20);             /* Read controller configuration byte. */
+    if (!ps2_read(&config))
+        return 0;
+    config = (uint8_t)((config | 0x02u) & ~0x20u);
+    ps2_command(0x60);
+    ps2_data(config);
+    if (!mouse_send(0xF6))         /* Restore mouse defaults. */
+        return 0;
+    if (!mouse_send(0xF4))         /* Enable data reporting. */
+        return 0;
+    return 1;
+}
+
+static void draw_mouse_cursor(void)
+{
+    static const uint16_t shape[18] = {
+        0x800, 0xC00, 0xE00, 0xF00, 0xF80, 0xFC0,
+        0xFE0, 0xFF0, 0xFF8, 0xFFC, 0xFE0, 0xCE0,
+        0x860, 0x060, 0x070, 0x030, 0x030, 0x000
+    };
+    int row, col;
+    for (row = 0; row < 18; ++row) {
+        for (col = 0; col < 12; ++col) {
+            if (shape[row] & (1u << (11 - col))) {
+                put_pixel((uint32_t)(cursor_x + col), (uint32_t)(cursor_y + row),
+                          0x05020Du);
+                if (row > 0 && col > 0 &&
+                    (shape[row] & (1u << (12 - col))))
+                    put_pixel((uint32_t)(cursor_x + col), (uint32_t)(cursor_y + row),
+                              COLOR_CYAN);
+            }
+        }
+    }
+}
+
+/* Redraw only after an input event; the cursor is painted last. */
+static void redraw_desktop(void)
+{
+    draw_desktop();
+    draw_mouse_cursor();
+}
+
+static void mouse_handle_packet(const uint8_t packet[3])
+{
+    int dx, dy, left;
+    int old_x = cursor_x;
+    int old_y = cursor_y;
+    int old_window_x = window_x;
+    int old_window_y = window_y;
+
+    if (packet[0] & 0xC0u)
+        return;                    /* Ignore overflowed movement packets. */
+
+    dx = (int)(int8_t)packet[1];
+    dy = (int)(int8_t)packet[2];
+    cursor_x += dx;
+    cursor_y -= dy;
+    if (cursor_x < 0) cursor_x = 0;
+    if (cursor_y < 0) cursor_y = 0;
+    if (cursor_x > (int)SCREEN_WIDTH - 13) cursor_x = (int)SCREEN_WIDTH - 13;
+    if (cursor_y > (int)SCREEN_HEIGHT - 19) cursor_y = (int)SCREEN_HEIGHT - 19;
+
+    left = packet[0] & 0x01u;
+    if (left && !dragging_window) {
+        if (cursor_x >= window_x && cursor_x < window_x + WINDOW_WIDTH &&
+            cursor_y >= window_y && cursor_y < window_y + 58) {
+            dragging_window = 1;
+            drag_offset_x = cursor_x - window_x;
+            drag_offset_y = cursor_y - window_y;
+        }
+    } else if (!left) {
+        dragging_window = 0;
+    }
+
+    if (left && dragging_window) {
+        window_x = cursor_x - drag_offset_x;
+        window_y = cursor_y - drag_offset_y;
+        if (window_x < 12) window_x = 12;
+        if (window_x > (int)SCREEN_WIDTH - WINDOW_WIDTH - 12)
+            window_x = (int)SCREEN_WIDTH - WINDOW_WIDTH - 12;
+        if (window_y < 88) window_y = 88;
+        if (window_y > TASKBAR_Y - WINDOW_HEIGHT - 12)
+            window_y = TASKBAR_Y - WINDOW_HEIGHT - 12;
+    }
+
+    if (cursor_x != old_x || cursor_y != old_y ||
+        window_x != old_window_x || window_y != old_window_y)
+        redraw_desktop();
+}
+
+static void mouse_poll(void)
+{
+    static uint8_t packet[3];
+    static uint8_t packet_index;
+    uint8_t status, value;
+
+    status = serial_in(0x64);
+    if (!(status & 0x01u) || !(status & 0x20u))
+        return;                    /* No auxiliary-device byte is waiting. */
+
+    value = serial_in(0x60);
+    if (packet_index == 0 && !(value & 0x08u))
+        return;                    /* Synchronize on the packet's always-set bit. */
+
+    packet[packet_index++] = value;
+    if (packet_index == 3) {
+        packet_index = 0;
+        mouse_handle_packet(packet);
+    }
 }
 
 void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
@@ -361,8 +547,15 @@ void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
         halt_forever();
     }
 
-    serial_text("Framebuffer accepted. Drawing desktop...\r\n");
-    draw_desktop();
-    serial_text("Desktop drawn. Kernel idle.\r\n");
-    halt_forever();
+    serial_text("Framebuffer accepted. Drawing interactive desktop...\r\n");
+    redraw_desktop();
+    if (mouse_init()) {
+        serial_text("PS/2 mouse initialized. Drag the window title bar.\r\n");
+    } else {
+        serial_text("PS/2 mouse initialization failed; desktop remains static.\r\n");
+    }
+    for (;;) {
+        mouse_poll();
+        __asm__ volatile ("pause");
+    }
 }
