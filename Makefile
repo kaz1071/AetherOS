@@ -3,7 +3,7 @@
 
 CFLAGS = -m32 -ffreestanding -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables -O2 -Wall -Wextra -c
 
-all: neonos.elf
+all: aetheros.elf
 
 # Step 1: turn the Assembly file into an object file
 boot.o: boot.asm
@@ -14,13 +14,13 @@ kernel.o: kernel.c
 	gcc $(CFLAGS) kernel.c -o kernel.o
 
 # Step 3: glue both together into the final kernel file
-neonos.elf: boot.o kernel.o linker.ld
-	ld -m elf_i386 --no-warn-rwx-segments -z noexecstack -T linker.ld -o neonos.elf boot.o kernel.o
+aetheros.elf: boot.o kernel.o linker.ld
+	ld -m elf_i386 --no-warn-rwx-segments -z noexecstack -T linker.ld -o aetheros.elf boot.o kernel.o
 
 # "make run" builds, then starts QEMU
-run: neonos.elf
-	qemu-system-i386 -kernel neonos.elf
+run: aetheros.elf
+	qemu-system-i386 -kernel aetheros.elf
 
 # "make clean" deletes the files the build made
 clean:
-	rm -f boot.o kernel.o neonos.elf
+	rm -f boot.o kernel.o aetheros.elf
