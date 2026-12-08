@@ -1,26 +1,42 @@
-# Makefile - a recipe book so you can type "make" instead of long commands.
-# NOTE: lines under a target must start with a TAB, not spaces.
+# Build AetherOS as a GRUB-bootable ISO with a Multiboot VBE framebuffer.
 
-CFLAGS = -m32 -ffreestanding -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables -O2 -Wall -Wextra -c
+NASM          ?= nasm
+CC            ?= gcc
+LD            ?= ld
+QEMU          ?= qemu-system-i386
+GRUB_MKRESCUE ?= grub-mkrescue
+QEMU_RAM      ?= 256M
 
-all: aetheros.elf
+CFLAGS = -m32 -std=gnu11 -ffreestanding -fno-pic -fno-pie \
+         -fno-stack-protector -fno-asynchronous-unwind-tables \
+         -fno-builtin -O2 -Wall -Wextra -c
 
-# Step 1: turn the Assembly file into an object file
-boot.o: boot.asm
-	nasm -f elf32 boot.asm -o boot.o
+ISO_ROOT = iso
 
-# Step 2: turn the C file into an object file
+.PHONY: all iso run clean
+all: aetheros.iso
+
+boot.o: boot.s
+	$(NASM) -f elf32 boot.s -o boot.o
+
 kernel.o: kernel.c
-	gcc $(CFLAGS) kernel.c -o kernel.o
+	$(CC) $(CFLAGS) kernel.c -o kernel.o
 
-# Step 3: glue both together into the final kernel file
 aetheros.elf: boot.o kernel.o linker.ld
-	ld -m elf_i386 --no-warn-rwx-segments -z noexecstack -T linker.ld -o aetheros.elf boot.o kernel.o
+	$(LD) -m elf_i386 --no-warn-rwx-segments -z noexecstack \
+		-T linker.ld -o aetheros.elf boot.o kernel.o
 
-# "make run" builds, then starts QEMU
-run: aetheros.elf
-	qemu-system-i386 -kernel aetheros.elf
+iso: aetheros.iso
 
-# "make clean" deletes the files the build made
+aetheros.iso: aetheros.elf grub/grub.cfg
+	mkdir -p $(ISO_ROOT)/boot/grub
+	cp aetheros.elf $(ISO_ROOT)/boot/aetheros.elf
+	cp grub/grub.cfg $(ISO_ROOT)/boot/grub/grub.cfg
+	$(GRUB_MKRESCUE) -o aetheros.iso $(ISO_ROOT)
+
+run: aetheros.iso
+	$(QEMU) -m $(QEMU_RAM) -vga std -cdrom aetheros.iso
+
 clean:
-	rm -f boot.o kernel.o aetheros.elf
+	rm -f boot.o kernel.o aetheros.elf aetheros.iso
+	rm -rf $(ISO_ROOT)
