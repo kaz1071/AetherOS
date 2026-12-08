@@ -388,9 +388,12 @@ static void draw_window(void)
     draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
     draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
     /* Translucent violet body and brighter frosted-glass title pane. */
-    glass_rect(win_x, win_y, win_w, win_h, 0x32145Fu, 205);
+    glass_rect(win_x, win_y, win_w, win_h, 0x32145Fu, 105);
+    /* Thin specular streaks make the panel read as glass, not a flat fill. */
+    fill_rect(win_x + 12, win_y + 66, win_w - 24, 1, 0x765A9Au);
+    fill_rect(win_x + 12, win_y + 68, win_w / 3, 1, 0x4A3970u);
     draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
-    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x713A91u, 190);
+    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x713A91u, 115);
     fill_rect(win_x + 3, win_y + 3, win_w - 6, 2, 0xA77BC0u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
     draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
@@ -416,7 +419,7 @@ static void draw_desktop(void)
     draw_wallpaper();
 
     /* Top status bar: magenta upper glow and cyan lower edge. */
-    glass_rect(0, 0, SCREEN_WIDTH, 76, 0x35145Au, 205);
+    glass_rect(0, 0, SCREEN_WIDTH, 76, 0x35145Au, 115);
     fill_rect(0, 5, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, 0, SCREEN_WIDTH, 2, COLOR_MAGENTA);
     fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
@@ -429,11 +432,11 @@ static void draw_desktop(void)
     draw_window();
 
     /* Bottom taskbar with a simple launcher button and system label. */
-    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x35145Au, 215);
+    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x35145Au, 120);
     fill_rect(0, TASKBAR_Y + 3, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, 2, COLOR_CYAN);
     fill_rect(0, TASKBAR_Y + 2, SCREEN_WIDTH, 1, 0x00665Fu);
-    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0x78318Du, 205);
+    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0x78318Du, 125);
     fill_rect(20, TASKBAR_Y + 10, 88, 1, 0xB47CCAu);
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
     draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
