@@ -286,95 +286,39 @@ static void glass_rect(int x, int y, int width, int height,
         }
     }}
 
-/* Compact 5x7 uppercase font: A-Z, 0-9, space, dash, colon, period. */
-static const uint8_t font[40][7] = {
-    {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
-    {14,17,16,16,16,17,14}, {30,17,17,17,17,17,30},
-    {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
-    {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17},
-    {14,4,4,4,4,4,14}, {7,2,2,2,18,18,12},
-    {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
-    {17,27,21,21,17,17,17}, {17,25,21,19,17,17,17},
-    {14,17,17,17,17,17,14}, {30,17,17,30,16,16,16},
-    {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
-    {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4},
-    {17,17,17,17,17,17,14}, {17,17,17,17,17,10,4},
-    {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
-    {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
-    {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14},
-    {14,17,1,2,4,8,31}, {30,1,1,14,1,1,30},
-    {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
-    {14,16,16,30,17,17,14}, {31,1,2,4,8,8,8},
-    {14,17,17,14,17,17,14}, {14,17,17,15,1,1,14},
-    {0,0,0,0,0,0,0}, {0,0,0,31,0,0,0},
-    {0,4,4,0,4,4,0}, {0,0,0,0,0,6,6}
-};
+/* Public-domain IBM-derived 8x8 bitmap font, included from font8x8_basic.h. */
+#include "font8x8_basic.h"
 
-static int glyph_index(char c)
-{
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= '0' && c <= '9') return 26 + c - '0';
-    if (c == ' ') return 36;
-    if (c == '-') return 37;
-    if (c == ':') return 38;
-    if (c == '.') return 39;
-    return 36;
-}
-
-static uint8_t glyph_coverage(int index, int x, int y, int scale)
-{
-    int sx = ((2 * x + 1) * 128) / scale - 128;
-    int sy = ((2 * y + 1) * 128) / scale - 128;
-    int x0 = sx / 256, y0 = sy / 256;
-    int fx, fy, x1, y1;
-    uint32_t a, b, c0, d;
-    if (sx < 0 && (sx % 256)) --x0;
-    if (sy < 0 && (sy % 256)) --y0;
-    fx = sx - x0 * 256;
-    fy = sy - y0 * 256;
-    x1 = x0 + 1;
-    y1 = y0 + 1;
-    a = (x0 >= 0 && x0 < 5 && y0 >= 0 && y0 < 7 &&
-         (font[index][y0] & (1u << (4 - x0)))) ? 255u : 0u;
-    b = (x1 >= 0 && x1 < 5 && y0 >= 0 && y0 < 7 &&
-         (font[index][y0] & (1u << (4 - x1)))) ? 255u : 0u;
-    c0 = (x0 >= 0 && x0 < 5 && y1 >= 0 && y1 < 7 &&
-          (font[index][y1] & (1u << (4 - x0)))) ? 255u : 0u;
-    d = (x1 >= 0 && x1 < 5 && y1 >= 0 && y1 < 7 &&
-         (font[index][y1] & (1u << (4 - x1)))) ? 255u : 0u;
-    return (uint8_t)((a * (256 - fx) * (256 - fy) +
-                      b * fx * (256 - fy) +
-                      c0 * (256 - fx) * fy +
-                      d * fx * fy) / 65536u);
-}
-
+/*
+ * Render crisp bitmap glyphs. Scale 1 is 8x8; scale 2 is 16x16.
+ * Integer pixel scaling keeps this lightweight and avoids fuzzy interpolation.
+ */
 static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
 {
     int origin_x = x;
+    if (scale < 1) scale = 1;
     while (*text) {
-        char ch = *text++;
+        uint8_t ch = (uint8_t)*text++;
+        int px, py;
         if (ch == '\n') {
             y += 9 * scale;
             x = origin_x;
             continue;
         }
-        {
-            int index = glyph_index(ch);
-            int px, py;
-            for (py = 0; py < 7 * scale; ++py) {
-                for (px = 0; px < 5 * scale; ++px) {
-                    uint8_t coverage = glyph_coverage(index, px, py, scale);
-                    int dx = x + px, dy = y + py;
-                    if (coverage && dx >= 0 && dy >= 0 &&
-                        dx < (int)fb.width && dy < (int)fb.height) {
-                        uint32_t under = read_framebuffer_rgb((uint32_t)dx, (uint32_t)dy);
-                        put_pixel((uint32_t)dx, (uint32_t)dy,
-                                  blend_rgb(under, rgb, coverage));
-                    }
+        if (ch >= 128u) ch = '?';
+        for (py = 0; py < 8 * scale; ++py) {
+            uint8_t row = font8x8_basic[ch][py / scale];
+            for (px = 0; px < 8 * scale; ++px) {
+                if (row & (1u << (px / scale))) {
+                    int dx = x + px;
+                    int dy = y + py;
+                    if (dx >= 0 && dy >= 0 &&
+                        dx < (int)fb.width && dy < (int)fb.height)
+                        put_pixel((uint32_t)dx, (uint32_t)dy, rgb);
                 }
             }
         }
-        x += 6 * scale;
+        x += 9 * scale;
     }
 }
 
