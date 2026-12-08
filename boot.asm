@@ -28,8 +28,14 @@ global _start                    ; the linker needs to know where we begin
 extern kernel_main               ; this function lives in kernel.c
 
 _start:
-    mov esp, stack_top           ; point the stack pointer at our stack
-    call kernel_main             ; hand control over to C!
+    ; Multiboot enters with EAX=boot magic and EBX=info structure.
+    ; Preserve both and pass them to kernel_main using the C calling convention.
+    mov esi, eax
+    mov edi, ebx
+    mov esp, stack_top
+    push edi
+    push esi
+    call kernel_main
 
 .hang:                           ; if kernel_main ever returns, freeze forever
     cli                          ; turn off interrupts
