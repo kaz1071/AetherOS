@@ -377,11 +377,6 @@ static void draw_window(void)
 
 static void draw_desktop(void)
 {
-    const int win_w = WINDOW_WIDTH;
-    const int win_h = WINDOW_HEIGHT;
-    const int win_x = window_x;
-    const int win_y = window_y;
-
     /* Static purple-to-indigo wallpaper; no animation or periodic redraws. */
     draw_wallpaper();
 
