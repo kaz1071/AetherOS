@@ -229,12 +229,13 @@ static int accent_index = 0;
 
 static void show_banner(void)
 {
-    print_color("    _           _    _                   ___   ____  \n", LIGHT_MAGENTA);
-    print_color("   / \\     ___ | |_ | |__    ___  _ __  / _ \\ / ___| \n", LIGHT_MAGENTA);
-    print_color("  / _ \\   / _ \\| __|| '_ \\  / _ \\| '__|| | | |\\___ \\ \n", LIGHT_CYAN);
-    print_color(" / ___ \\ |  __/| |_ | | | ||  __/| |   | |_| | ___) |\n", LIGHT_CYAN);
-    print_color("/_/   \\_\\ \\___| \\__||_| |_| \\___||_|    \\___/ |____/ \n", LIGHT_GREEN);
-    print("\n");
+    /* AETHER pyramid logo from the supplied reference. */
+    print_color("          /\\\n", LIGHT_CYAN);
+    print_color("         /  \\\n", LIGHT_CYAN);
+    print_color("        / /\\ \\\n", LIGHT_CYAN);
+    print_color("       / /  \\ \\\n", LIGHT_MAGENTA);
+    print_color("      /_/____\\_\\\n", LIGHT_MAGENTA);
+    print_color("     A E T H E R\n\n", LIGHT_GREEN);
     print_color(" Welcome to AetherOS! Type ", LIGHT_GREY);
     print_color("help", YELLOW);
     print_color(" to see what I can do.\n\n", LIGHT_GREY);
