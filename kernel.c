@@ -330,8 +330,27 @@ static void draw_window(void)
     const int win_x = window_x;
     const int win_y = window_y;
 
-    /* Draw the window as a separate layer so dragging need not repaint the desktop. */
-    draw_window();
+    /* Layered outer edges simulate a soft neon glow. */
+    draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
+    draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
+    fill_rect(win_x, win_y, win_w, win_h, COLOR_PANEL);
+    draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
+    fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x21103Cu);
+    draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
+
+    /* Window title and desktop information. */
+    draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 2);
+    draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 2);
+    draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 2);
+    draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 1);
+
+    /* Keep the activity strip and labels inside shorter windows too. */
+    fill_rect(win_x + 28, win_y + (win_h * 76) / 100, win_w / 3, 4, COLOR_CYAN);
+    fill_rect(win_x + 32 + win_w / 3, win_y + (win_h * 76) / 100, win_w / 5, 4, COLOR_MAGENTA);
+    fill_rect(win_x + 36 + (win_w * 8) / 15, win_y + (win_h * 76) / 100,
+              win_w - (win_w * 8) / 15 - 64, 4, 0x56305Fu);
+    draw_text(win_x + 28, win_y + (win_h * 86) / 100, "SYSTEM ONLINE", COLOR_CYAN, 1);
+    draw_text(win_x + win_w - 170, win_y + (win_h * 86) / 100, "PIXEL GRAPHICS", COLOR_MAGENTA, 1);
 }
 
 static void draw_desktop(void)
@@ -360,27 +379,8 @@ static void draw_desktop(void)
     draw_text(30, 25, "AETHEROS", COLOR_CYAN, 3);
     draw_text((int)fb.width - 270, 31, "VBE FRAMEBUFFER", COLOR_WHITE, 2);
 
-    /* Layered outer edges simulate a soft neon glow. */
-    draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
-    draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
-    fill_rect(win_x, win_y, win_w, win_h, COLOR_PANEL);
-    draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
-    fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x21103Cu);
-    draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
-
-    /* Window title and desktop information. */
-    draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 2);
-    draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 2);
-    draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 2);
-    draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 1);
-
-    /* Keep the activity strip and labels inside shorter windows too. */
-    fill_rect(win_x + 28, win_y + (win_h * 76) / 100, win_w / 3, 4, COLOR_CYAN);
-    fill_rect(win_x + 32 + win_w / 3, win_y + (win_h * 76) / 100, win_w / 5, 4, COLOR_MAGENTA);
-    fill_rect(win_x + 36 + (win_w * 8) / 15, win_y + (win_h * 76) / 100,
-              win_w - (win_w * 8) / 15 - 64, 4, 0x56305Fu);
-    draw_text(win_x + 28, win_y + (win_h * 86) / 100, "SYSTEM ONLINE", COLOR_CYAN, 1);
-    draw_text(win_x + win_w - 170, win_y + (win_h * 86) / 100, "PIXEL GRAPHICS", COLOR_MAGENTA, 1);
+    /* Draw the window independently for efficient dragging. */
+    draw_window();
 
     /* Bottom taskbar with a simple launcher button and system label. */
     fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x190A32u);
