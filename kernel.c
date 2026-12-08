@@ -312,6 +312,9 @@ static int inside_rounded_rect(int px, int py, int x, int y,
                                int width, int height, int radius)
 {
     int dx = 0, dy = 0;
+    /* The caller may test border pixels outside the inset rectangle. */
+    if (px < x || py < y || px >= x + width || py >= y + height)
+        return 0;
     if (radius <= 0) return 1;
     if (px < x + radius && py < y + radius) {
         dx = x + radius - 1 - px; dy = y + radius - 1 - py;
