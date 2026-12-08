@@ -194,9 +194,10 @@ static uint32_t wallpaper_color(int y)
 {
     uint32_t span = fb.height > 1u ? fb.height - 1u : 1u;
     uint32_t t = (uint32_t)(y < 0 ? 0 : y) * 255u / span;
-    uint8_t r = (uint8_t)(8u + (19u * t) / 255u);
-    uint8_t g = (uint8_t)(5u + (4u * t) / 255u);
-    uint8_t b = (uint8_t)(27u + (34u * t) / 255u);
+    /* A deliberately visible deep-indigo to vivid-purple gradient. */
+    uint8_t r = (uint8_t)(14u + (48u * t) / 255u);
+    uint8_t g = (uint8_t)(7u + (20u * t) / 255u);
+    uint8_t b = (uint8_t)(43u + (92u * t) / 255u);
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
 }
 
@@ -205,8 +206,9 @@ static void draw_wallpaper(void)
     uint32_t y;
     for (y = 0; y < fb.height; ++y) {
         uint32_t color = wallpaper_color((int)y);
-        if (y >= 120u && (y & 3u) == 0u)
-            color = 0x10062Au;
+        /* Sparse darker scanlines add texture without hiding the gradient. */
+        if (y >= 120u && (y & 7u) == 0u)
+            color = 0x1A0B3Bu;
         draw_hline(0, (int)y, (int)fb.width, color);
     }
 }
@@ -589,8 +591,8 @@ static void clear_desktop_rect(int x, int y, int width, int height)
         return;
     for (row = y; row < y + height; ++row) {
         uint32_t color = wallpaper_color(row);
-        if (row >= 120 && (row & 3) == 0)
-            color = 0x10062Au;
+        if (row >= 120 && (row & 7) == 0)
+            color = 0x1A0B3Bu;
         draw_hline(x, row, width, color);
     }
 }
