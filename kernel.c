@@ -60,6 +60,11 @@ typedef struct {
 
 static framebuffer_t fb;
 
+/* A bounded RGB backing store keeps the frosted-glass blur precomputed. */
+#define BLUR_MAX_WIDTH  1024u
+#define BLUR_MAX_HEIGHT 768u
+static uint32_t blurred_wallpaper[BLUR_MAX_WIDTH * BLUR_MAX_HEIGHT];
+
 #define WINDOW_WIDTH ((int)(fb.width > 800u ? 720u : fb.width - 80u))
 #define WINDOW_HEIGHT ((int)(fb.height > 600u ? 430u : fb.height - 180u))
 #define TASKBAR_HEIGHT 48
@@ -233,16 +238,50 @@ static uint32_t wallpaper_color(int y)
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
 }
 
+static uint32_t wallpaper_pixel_color(int x, int y)
+{
+    uint32_t color;
+    (void)x;
+    color = wallpaper_color(y);
+    if (y >= 120 && (y & 7) == 0)
+        color = 0x1A0B3Bu;
+    return color;
+}
+
+/* Build a 3x3 box-blurred wallpaper once; glass rendering never blurs at runtime. */
+static void build_blurred_wallpaper(void)
+{
+    uint32_t x, y;
+    for (y = 0; y < fb.height; ++y) {
+        for (x = 0; x < fb.width; ++x) {
+            uint32_t sum_r = 0, sum_g = 0, sum_b = 0;
+            int ox, oy;
+            for (oy = -1; oy <= 1; ++oy) {
+                int sy = (int)y + oy;
+                if (sy < 0) sy = 0;
+                if (sy >= (int)fb.height) sy = (int)fb.height - 1;
+                for (ox = -1; ox <= 1; ++ox) {
+                    int sx = (int)x + ox;
+                    uint32_t color;
+                    if (sx < 0) sx = 0;
+                    if (sx >= (int)fb.width) sx = (int)fb.width - 1;
+                    color = wallpaper_pixel_color(sx, sy);
+                    sum_r += (color >> 16) & 0xFFu;
+                    sum_g += (color >> 8) & 0xFFu;
+                    sum_b += color & 0xFFu;
+                }
+            }
+            blurred_wallpaper[y * BLUR_MAX_WIDTH + x] =
+                ((sum_r / 9u) << 16) | ((sum_g / 9u) << 8) | (sum_b / 9u);
+        }
+    }
+}
+
 static void draw_wallpaper(void)
 {
     uint32_t y;
-    for (y = 0; y < fb.height; ++y) {
-        uint32_t color = wallpaper_color((int)y);
-        /* Sparse darker scanlines add texture without hiding the gradient. */
-        if (y >= 120u && (y & 7u) == 0u)
-            color = 0x1A0B3Bu;
-        draw_hline(0, (int)y, (int)fb.width, color);
-    }
+    for (y = 0; y < fb.height; ++y)
+        draw_hline(0, (int)y, (int)fb.width, wallpaper_pixel_color(0, (int)y));
 }
 
 static void draw_outline(int x, int y, int width, int height,
@@ -256,7 +295,7 @@ static void draw_outline(int x, int y, int width, int height,
 
 static uint32_t read_framebuffer_rgb(uint32_t x, uint32_t y);
 
-/* Blend a tint over the actual pixels underneath to create lightweight faux glass. */
+/* Blend a tint over a pre-blurred wallpaper sample. */
 static uint32_t blend_rgb(uint32_t background, uint32_t tint, uint8_t alpha)
 {
     uint32_t inverse = 255u - alpha;
@@ -269,30 +308,99 @@ static uint32_t blend_rgb(uint32_t background, uint32_t tint, uint8_t alpha)
     return (red << 16) | (green << 8) | blue;
 }
 
+static int inside_rounded_rect(int px, int py, int x, int y,
+                               int width, int height, int radius)
+{
+    int dx = 0, dy = 0;
+    if (radius <= 0) return 1;
+    if (px < x + radius && py < y + radius) {
+        dx = x + radius - 1 - px; dy = y + radius - 1 - py;
+    } else if (px >= x + width - radius && py < y + radius) {
+        dx = px - (x + width - radius); dy = y + radius - 1 - py;
+    } else if (px < x + radius && py >= y + height - radius) {
+        dx = x + radius - 1 - px; dy = py - (y + height - radius);
+    } else if (px >= x + width - radius && py >= y + height - radius) {
+        dx = px - (x + width - radius); dy = py - (y + height - radius);
+    } else {
+        return 1;
+    }
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+static void rounded_fill_rect(int x, int y, int width, int height,
+                              int radius, uint32_t rgb)
+{
+    int px, py;
+    if (width <= 0 || height <= 0) return;
+    for (py = y; py < y + height; ++py)
+        for (px = x; px < x + width; ++px)
+            if (inside_rounded_rect(px, py, x, y, width, height, radius))
+                put_pixel((uint32_t)px, (uint32_t)py, rgb);
+}
+
+static void rounded_outline(int x, int y, int width, int height,
+                            int radius, int thickness, uint32_t rgb)
+{
+    int px, py;
+    if (width <= 0 || height <= 0 || thickness <= 0) return;
+    for (py = y; py < y + height; ++py) {
+        for (px = x; px < x + width; ++px) {
+            int outer = inside_rounded_rect(px, py, x, y, width, height, radius);
+            int inner = inside_rounded_rect(px, py, x + thickness, y + thickness,
+                                            width - 2 * thickness,
+                                            height - 2 * thickness,
+                                            radius > thickness ? radius - thickness : 0);
+            if (outer && !inner)
+                put_pixel((uint32_t)px, (uint32_t)py, rgb);
+        }
+    }
+}
+
+static void glass_rect_rounded(int x, int y, int width, int height,
+                               uint32_t tint, uint8_t alpha, int radius)
+{
+    int px, py;
+    if (width <= 0 || height <= 0) return;
+    for (py = y; py < y + height; ++py) {
+        for (px = x; px < x + width; ++px) {
+            if (px >= 0 && py >= 0 && px < (int)fb.width &&
+                py < (int)fb.height &&
+                inside_rounded_rect(px, py, x, y, width, height, radius)) {
+                uint32_t base = blurred_wallpaper[(uint32_t)py * BLUR_MAX_WIDTH +
+                                                  (uint32_t)px];
+                put_pixel((uint32_t)px, (uint32_t)py, blend_rgb(base, tint, alpha));
+            }
+        }
+    }
+}
+
 static void glass_rect(int x, int y, int width, int height,
                        uint32_t tint, uint8_t alpha)
 {
+    glass_rect_rounded(x, y, width, height, tint, alpha, 0);
+}
+
+/* Darken the pixels beneath the offset panel silhouette to create a soft shadow. */
+static void darken_rounded_rect(int x, int y, int width, int height,
+                                int radius, uint8_t alpha)
+{
     int px, py;
-    if (width <= 0 || height <= 0)
-        return;
     for (py = y; py < y + height; ++py) {
         for (px = x; px < x + width; ++px) {
-            if (px >= 0 && py >= 0 &&
-                px < (int)fb.width && py < (int)fb.height) {
+            if (px >= 0 && py >= 0 && px < (int)fb.width &&
+                py < (int)fb.height &&
+                inside_rounded_rect(px, py, x, y, width, height, radius)) {
                 uint32_t base = read_framebuffer_rgb((uint32_t)px, (uint32_t)py);
                 put_pixel((uint32_t)px, (uint32_t)py,
-                          blend_rgb(base, tint, alpha));
+                          blend_rgb(base, 0x000000u, alpha));
             }
         }
-    }}
+    }
+}
 
-/* Public-domain IBM-derived 8x8 bitmap font, included from font8x8_basic.h. */
-#include "font8x8_basic.h"
+/* Native 8x16 bitmap glyphs: no pixel-doubled 8x8 characters. */
+#include "font8x16_basic.h"
 
-/*
- * Render crisp bitmap glyphs. Scale 1 is 8x8; scale 2 is 16x16.
- * Integer pixel scaling keeps this lightweight and avoids fuzzy interpolation.
- */
 static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
 {
     int origin_x = x;
@@ -301,15 +409,15 @@ static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
         uint8_t ch = (uint8_t)*text++;
         int px, py;
         if (ch == '\n') {
-            y += 9 * scale;
+            y += 17 * scale;
             x = origin_x;
             continue;
         }
         if (ch >= 128u) ch = '?';
-        for (py = 0; py < 8 * scale; ++py) {
-            uint8_t row = font8x8_basic[ch][py / scale];
+        for (py = 0; py < 16 * scale; ++py) {
+            uint8_t row = font8x16_basic[ch][py / scale];
             for (px = 0; px < 8 * scale; ++px) {
-                if (row & (1u << (px / scale))) {
+                if (row & (0x80u >> (px / scale))) {
                     int dx = x + px;
                     int dy = y + py;
                     if (dx >= 0 && dy >= 0 &&
@@ -353,6 +461,8 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
         return 3;
     if (info->framebuffer_width < 400u ||
         info->framebuffer_height < 320u ||
+        info->framebuffer_width > BLUR_MAX_WIDTH ||
+        info->framebuffer_height > BLUR_MAX_HEIGHT ||
         info->framebuffer_pitch < info->framebuffer_width * (info->framebuffer_bpp / 8u))
         return 4;
     /* Paging is not enabled yet, so this 32-bit kernel needs a <=4 GiB address. */
@@ -396,27 +506,34 @@ static void draw_window(void)
     const int win_x = window_x;
     const int win_y = window_y;
 
-    /* Layered outer edges simulate a soft neon glow. */
-    draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
-    draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
-    /* Dark, mostly opaque body with a restrained violet glass tint. */
-    fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 0x21143Bu);
-    glass_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 0xB58CFFu, 72);
-    /* Bright glass reflections across the upper edge and one corner. */
+    /* Offset, rounded shadow is painted before the panel so it floats above wallpaper. */
+    darken_rounded_rect(win_x + 7, win_y + 7, win_w, win_h, 12, 82);
+
+    /* Subtle rounded neon halo, followed by the dim structural glass rim. */
+    rounded_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 18, 3, 0x35104Au);
+    rounded_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 14, 2, 0x00665Fu);
+    rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x2A2440u);
+    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x21143Bu);
+    glass_rect_rounded(win_x + 2, win_y + 2, win_w - 4, win_h - 4,
+                       0x2A2440u, 170, 9);
+
+    /* Frosted title strip, with the same rounded top silhouette. */
+    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 9, 0x38224Fu);
+    glass_rect_rounded(win_x + 2, win_y + 2, win_w - 4, 54,
+                       0x55466Fu, 150, 9);
     fill_rect(win_x + 12, win_y + 64, win_w - 24, 2, 0x9275B8u);
     fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xC0A5E8u);
     fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x8063A8u);
-    draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
-    fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x38224Fu);
-    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0xD7B8FFu, 82);
-    fill_rect(win_x + 3, win_y + 3, win_w - 6, 2, 0xA77BC0u);
+
+    /* One-pixel cyan light catch just inside the upper glass rim. */
+    draw_hline(win_x + 12, win_y + 2, win_w - 24, 0x6EE7F5u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
     draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
 
     /* Window title and desktop information. */
-    draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 2);
-    draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 2);
-    draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 2);
+    draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 1);
+    draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 1);
+    draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 1);
     draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 1);
 
     /* Keep the activity strip and labels inside shorter windows too. */
@@ -440,8 +557,8 @@ static void draw_desktop(void)
     fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
     fill_rect(0, 70, SCREEN_WIDTH, 2, 0x007B70u);
     fill_rect(0, 73, SCREEN_WIDTH, 3, COLOR_CYAN);
-    draw_text(30, 25, "AETHEROS", COLOR_CYAN, 3);
-    draw_text((int)fb.width - 270, 31, "VBE FRAMEBUFFER", COLOR_WHITE, 2);
+    draw_text(30, 22, "AETHEROS", COLOR_CYAN, 2);
+    draw_text((int)fb.width - 145, 29, "VBE FRAMEBUFFER", COLOR_WHITE, 1);
 
     /* Draw the window independently for efficient dragging. */
     draw_window();
@@ -777,7 +894,8 @@ void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
         halt_forever();
     }
 
-    serial_text("Framebuffer accepted. Initializing PS/2 mouse...\r\n");
+    build_blurred_wallpaper();
+    serial_text("Wallpaper blur ready. Initializing PS/2 mouse...\r\n");
     mouse_available = mouse_init();
     /* Initialize every layout coordinate from the detected framebuffer. */
     cursor_x = (int)(fb.width / 2u);
