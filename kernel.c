@@ -11,8 +11,9 @@
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
 #define MULTIBOOT_INFO_FRAMEBUFFER (1u << 12)
 #define FRAMEBUFFER_TYPE_RGB 1u
-#define SCREEN_WIDTH  1024u
-#define SCREEN_HEIGHT 768u
+/* Dimensions come from the active GRUB framebuffer. */
+#define SCREEN_WIDTH  (fb.width)
+#define SCREEN_HEIGHT (fb.height)
 
 /* Multiboot v1 information structure, through its framebuffer fields. */
 typedef struct __attribute__((packed)) {
@@ -58,15 +59,15 @@ typedef struct {
 
 static framebuffer_t fb;
 
-#define WINDOW_WIDTH 720
-#define WINDOW_HEIGHT 430
+#define WINDOW_WIDTH ((int)(fb.width > 800u ? 720u : fb.width - 80u))
+#define WINDOW_HEIGHT ((int)(fb.height > 600u ? 430u : fb.height - 180u))
 #define TASKBAR_HEIGHT 48
-#define TASKBAR_Y (SCREEN_HEIGHT - TASKBAR_HEIGHT)
+#define TASKBAR_Y ((int)SCREEN_HEIGHT - TASKBAR_HEIGHT)
 
-static int window_x = (SCREEN_WIDTH - WINDOW_WIDTH) / 2;
-static int window_y = (SCREEN_HEIGHT - WINDOW_HEIGHT) / 2;
-static int cursor_x = SCREEN_WIDTH / 2;
-static int cursor_y = SCREEN_HEIGHT / 2;
+static int window_x;
+static int window_y;
+static int cursor_x;
+static int cursor_y;
 static int dragging_window;
 static int mouse_available;
 static int drag_offset_x;
@@ -274,9 +275,9 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
     if (info->framebuffer_type != FRAMEBUFFER_TYPE_RGB ||
         info->framebuffer_bpp != 32)
         return 3;
-    if (info->framebuffer_width != SCREEN_WIDTH ||
-        info->framebuffer_height != SCREEN_HEIGHT ||
-        info->framebuffer_pitch < SCREEN_WIDTH * 4u)
+    if (info->framebuffer_width < 400u ||
+        info->framebuffer_height < 320u ||
+        info->framebuffer_pitch < info->framebuffer_width * 4u)
         return 4;
     /* Paging is not enabled yet, so this 32-bit kernel needs a <=4 GiB address. */
     if ((info->framebuffer_addr >> 32) != 0 || info->framebuffer_addr == 0)
@@ -335,7 +336,7 @@ static void draw_desktop(void)
     fill_rect(0, 70, SCREEN_WIDTH, 2, 0x007B70u);
     fill_rect(0, 73, SCREEN_WIDTH, 3, COLOR_CYAN);
     draw_text(30, 25, "AETHEROS", COLOR_CYAN, 3);
-    draw_text(735, 31, "VBE 1024X768X32", COLOR_WHITE, 2);
+    draw_text((int)fb.width - 270, 31, "VBE FRAMEBUFFER", COLOR_WHITE, 2);
 
     /* Layered outer edges simulate a soft neon glow. */
     draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
@@ -347,16 +348,17 @@ static void draw_desktop(void)
 
     /* Window title and desktop information. */
     draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 2);
-    draw_text(win_x + 42, win_y + 112, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 3);
-    draw_text(win_x + 42, win_y + 184, "1024 X 768 / 32-BIT", COLOR_WHITE, 2);
-    draw_text(win_x + 42, win_y + 232, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 2);
+    draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 2);
+    draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 2);
+    draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 1);
 
-    /* Neon activity indicator along the bottom of the window. */
-    fill_rect(win_x + 42, win_y + 330, 180, 5, COLOR_CYAN);
-    fill_rect(win_x + 230, win_y + 330, 110, 5, COLOR_MAGENTA);
-    fill_rect(win_x + 348, win_y + 330, 290, 5, 0x56305Fu);
-    draw_text(win_x + 42, win_y + 365, "SYSTEM ONLINE", COLOR_CYAN, 1);
-    draw_text(win_x + win_w - 170, win_y + 365, "PIXEL GRAPHICS", COLOR_MAGENTA, 1);
+    /* Keep the activity strip and labels inside shorter windows too. */
+    fill_rect(win_x + 28, win_y + (win_h * 76) / 100, win_w / 3, 4, COLOR_CYAN);
+    fill_rect(win_x + 32 + win_w / 3, win_y + (win_h * 76) / 100, win_w / 5, 4, COLOR_MAGENTA);
+    fill_rect(win_x + 36 + (win_w * 8) / 15, win_y + (win_h * 76) / 100,
+              win_w - (win_w * 8) / 15 - 64, 4, 0x56305Fu);
+    draw_text(win_x + 28, win_y + (win_h * 86) / 100, "SYSTEM ONLINE", COLOR_CYAN, 1);
+    draw_text(win_x + win_w - 170, win_y + (win_h * 86) / 100, "PIXEL GRAPHICS", COLOR_MAGENTA, 1);
 
     /* Bottom taskbar with a simple launcher button and system label. */
     fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x190A32u);
@@ -366,7 +368,7 @@ static void draw_desktop(void)
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
     draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
     draw_text(132, TASKBAR_Y + 19, "AETHEROS PIXEL DESKTOP", COLOR_CYAN, 1);
-    draw_text(870, TASKBAR_Y + 19,
+    draw_text((int)fb.width - 154, TASKBAR_Y + 19,
               mouse_available ? "MOUSE READY" : "NO MOUSE",
               COLOR_MUTED, 1);
 }
@@ -618,6 +620,11 @@ void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
 
     serial_text("Framebuffer accepted. Initializing PS/2 mouse...\r\n");
     mouse_available = mouse_init();
+    /* Initialize every layout coordinate from the detected framebuffer. */
+    cursor_x = (int)(fb.width / 2u);
+    cursor_y = (int)(fb.height / 2u);
+    window_x = ((int)fb.width - WINDOW_WIDTH) / 2;
+    window_y = ((int)fb.height - WINDOW_HEIGHT) / 2;
     if (mouse_available)
         serial_text("PS/2 mouse initialized. Drag the window title bar.\r\n");
     else
