@@ -14,11 +14,21 @@ align 4
     dd MAGIC
     dd FLAGS
     dd CHECKSUM
+
+    ; Keep the five Multiboot header address slots present so GRUB's
+    ; fixed-layout header parser reaches the video request at byte 32.
+    ; The address-fields flag (bit 16) is clear, so these values are ignored.
+    dd 0                         ; header_addr
+    dd 0                         ; load_addr
+    dd 0                         ; load_end_addr
+    dd 0                         ; bss_end_addr
+    dd 0                         ; entry_addr
+
     ; Multiboot video mode request: linear graphics, 1024x768, 32 bpp.
-    dd 0
-    dd 1024
-    dd 768
-    dd 32
+    dd 0                         ; mode_type: linear graphics
+    dd 1024                      ; width
+    dd 768                       ; height
+    dd 32                        ; depth
 
 section .bss
 align 16
