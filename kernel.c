@@ -185,7 +185,7 @@ static uint8_t unpack_channel(uint32_t packed, uint8_t size, uint8_t position)
     return (uint8_t)((value * 255u + maximum / 2u) / maximum);
 }
 
-static uint32_t get_pixel(uint32_t x, uint32_t y)
+static uint32_t read_framebuffer_rgb(uint32_t x, uint32_t y)
 {
     volatile uint8_t *pixel;
     uint32_t packed;
@@ -254,7 +254,7 @@ static void draw_outline(int x, int y, int width, int height,
     fill_rect(x + width - thickness, y, thickness, height, rgb);
 }
 
-static uint32_t get_pixel(uint32_t x, uint32_t y);
+static uint32_t read_framebuffer_rgb(uint32_t x, uint32_t y);
 
 /* Blend a tint over the actual pixels underneath to create lightweight faux glass. */
 static uint32_t blend_rgb(uint32_t background, uint32_t tint, uint8_t alpha)
@@ -279,7 +279,7 @@ static void glass_rect(int x, int y, int width, int height,
         for (px = x; px < x + width; ++px) {
             if (px >= 0 && py >= 0 &&
                 px < (int)fb.width && py < (int)fb.height) {
-                uint32_t base = get_pixel((uint32_t)px, (uint32_t)py);
+                uint32_t base = read_framebuffer_rgb((uint32_t)px, (uint32_t)py);
                 put_pixel((uint32_t)px, (uint32_t)py,
                           blend_rgb(base, tint, alpha));
             }
@@ -367,7 +367,7 @@ static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
                     int dx = x + px, dy = y + py;
                     if (coverage && dx >= 0 && dy >= 0 &&
                         dx < (int)fb.width && dy < (int)fb.height) {
-                        uint32_t under = get_pixel((uint32_t)dx, (uint32_t)dy);
+                        uint32_t under = read_framebuffer_rgb((uint32_t)dx, (uint32_t)dy);
                         put_pixel((uint32_t)dx, (uint32_t)dy,
                                   blend_rgb(under, rgb, coverage));
                     }
@@ -455,14 +455,16 @@ static void draw_window(void)
     /* Layered outer edges simulate a soft neon glow. */
     draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
     draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
-    /* Translucent violet body and brighter frosted-glass title pane. */
-    glass_rect(win_x, win_y, win_w, win_h, 0xB58CFFu, 34);
+    /* Dark, mostly opaque body with a restrained violet glass tint. */
+    fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 0x21143Bu);
+    glass_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 0xB58CFFu, 72);
     /* Bright glass reflections across the upper edge and one corner. */
     fill_rect(win_x + 12, win_y + 64, win_w - 24, 2, 0x9275B8u);
     fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xC0A5E8u);
     fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x8063A8u);
     draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
-    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0xD7B8FFu, 58);
+    fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x38224Fu);
+    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0xD7B8FFu, 82);
     fill_rect(win_x + 3, win_y + 3, win_w - 6, 2, 0xA77BC0u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
     draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
@@ -488,7 +490,7 @@ static void draw_desktop(void)
     draw_wallpaper();
 
     /* Top status bar: magenta upper glow and cyan lower edge. */
-    glass_rect(0, 0, SCREEN_WIDTH, 76, 0xC49BFFu, 48);
+    glass_rect(0, 0, SCREEN_WIDTH, 76, 0xC49BFFu, 120);
     fill_rect(0, 5, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, 0, SCREEN_WIDTH, 2, COLOR_MAGENTA);
     fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
@@ -501,11 +503,11 @@ static void draw_desktop(void)
     draw_window();
 
     /* Bottom taskbar with a simple launcher button and system label. */
-    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0xC49BFFu, 52);
+    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0xC49BFFu, 128);
     fill_rect(0, TASKBAR_Y + 3, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, 2, COLOR_CYAN);
     fill_rect(0, TASKBAR_Y + 2, SCREEN_WIDTH, 1, 0x00665Fu);
-    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0xF0C8FFu, 68);
+    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0xF0C8FFu, 150);
     fill_rect(20, TASKBAR_Y + 10, 88, 1, 0xB47CCAu);
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
     draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
@@ -638,7 +640,7 @@ static void draw_mouse_cursor(void)
             int y = cursor_y + row;
             cursor_saved[row][col] =
                 (x >= 0 && y >= 0 && x < (int)fb.width && y < (int)fb.height)
-                ? get_pixel((uint32_t)x, (uint32_t)y) : 0;
+                ? read_framebuffer_rgb((uint32_t)x, (uint32_t)y) : 0;
         }
     }
 
@@ -719,7 +721,7 @@ static void redraw_moved_window(int old_x, int old_y)
                 sx < (int)fb.width && tx < (int)fb.width &&
                 sy < (int)fb.height && ty < (int)fb.height) {
                 write_raw_pixel((uint32_t)tx, (uint32_t)ty,
-                                get_pixel((uint32_t)sx, (uint32_t)sy));
+                                read_framebuffer_rgb((uint32_t)sx, (uint32_t)sy));
             }
         }
     }
