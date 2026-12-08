@@ -175,6 +175,66 @@ static int str_starts_with(const char *text, const char *start)
     return 1;
 }
 
+
+/* CPU and bootloader information */
+#define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
+static uint32_t boot_mem_lower_kb = 0;
+static uint32_t boot_mem_upper_kb = 0;
+static void cpuid(uint32_t leaf,uint32_t subleaf,uint32_t *a,uint32_t *b,uint32_t *c,uint32_t *d)
+{
+    __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf), "c"(subleaf));
+}
+static void print_number(uint32_t value)
+{
+    char digits[10]; int count=0;
+    if (!value) { putchar('0'); return; }
+    while (value && count<10) { digits[count++]=(char)('0'+value%10); value/=10; }
+    while (count) putchar(digits[--count]);
+}
+static void print_cpu_info(void)
+{
+    uint32_t a,b,c,d; char vendor[13];
+    cpuid(0,0,&a,&b,&c,&d);
+    *(uint32_t *)&vendor[0]=b; *(uint32_t *)&vendor[4]=d; *(uint32_t *)&vendor[8]=c; vendor[12]=0;
+    print(vendor);
+    if (a>=1) {
+        cpuid(1,0,&a,&b,&c,&d);
+        print(" (family "); print_number(((a>>8)&0xF)+((a>>20)&0xFF));
+        print(", model "); print_number(((a>>4)&0xF)|(((a>>16)&0xF)<<4)); print(")");
+    }
+}
+static void show_sysinfo(void)
+{
+    print_color("       /\\_/\\       AETHEROS v0.2\n",LIGHT_MAGENTA);
+    print_color("      ( o.o )      NEON TERMINAL\n",LIGHT_CYAN);
+    print_color("       > ^ <\n\n",LIGHT_GREEN);
+    print_color("  OS:      ",LIGHT_MAGENTA); print("AetherOS 0.2\n");
+    print_color("  CPU:     ",LIGHT_MAGENTA); print_cpu_info(); print("\n");
+    print_color("  RAM:     ",LIGHT_MAGENTA);
+    if (boot_mem_upper_kb || boot_mem_lower_kb) {
+        print_number((boot_mem_lower_kb+boot_mem_upper_kb)/1024);
+        print(" MB (Multiboot-reported)\n");
+    } else print("Unavailable (no Multiboot memory data)\n");
+    print_color("  Shell:   ",LIGHT_MAGENTA); print("Aether command shell\n");
+    print_color("  Build:   ",LIGHT_MAGENTA); print("32-bit x86 freestanding kernel\n");
+}
+static void apply_theme(const char *name)
+{
+    if (str_equal(name,"matrix")) {
+        set_palette(BLACK,0,0,0); set_palette(LIGHT_GREEN,20,63,20);
+        set_palette(LIGHT_CYAN,0,35,12); set_palette(LIGHT_MAGENTA,0,45,15);
+        accent_index=2; color=(BLACK<<4)|LIGHT_GREEN;
+    } else if (str_equal(name,"dr460n")) {
+        set_palette(BLACK,5,0,14); set_palette(LIGHT_CYAN,0,55,63);
+        set_palette(LIGHT_MAGENTA,63,0,55); set_palette(LIGHT_GREEN,35,0,55);
+        accent_index=0; color=(BLACK<<4)|LIGHT_CYAN;
+    } else {
+        set_palette(BLACK,2,0,10); set_palette(LIGHT_CYAN,0,63,63);
+        set_palette(LIGHT_MAGENTA,63,0,50); set_palette(LIGHT_GREEN,14,63,0);
+        accent_index=0; color=(BLACK<<4)|LIGHT_CYAN;
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* 4. The keyboard                                                     */
 /* ------------------------------------------------------------------ */
@@ -249,14 +309,27 @@ static void run_command(const char *cmd)
         print("  help     - show this list\n");
         print("  clear    - clean the screen\n");
         print("  about    - about AetherOS\n");
-        print("  color    - switch the neon text color\n");
+        print("  color    - cycle the current theme accent\n");
+        print("  sysinfo  - show the AetherOS system dashboard\n");
+        print("  fetch    - alias for sysinfo\n");
+        print("  theme    - theme cyber|matrix|dr460n\n");
         print("  echo hi  - print whatever you type after echo\n");
         print("  reboot   - restart the computer\n");
     } else if (str_equal(cmd, "clear")) {
         clear_screen();
     } else if (str_equal(cmd, "about")) {
-        print_color("AetherOS 0.1", LIGHT_MAGENTA);
+        print_color("AetherOS 0.2", LIGHT_MAGENTA);
         print(" - built from scratch in C and Assembly.\n");
+    } else if (str_equal(cmd, "sysinfo") || str_equal(cmd, "fetch")) {
+        show_sysinfo();
+    } else if (str_equal(cmd, "theme")) {
+        print("Usage: theme cyber | theme matrix | theme dr460n\n");
+    } else if (str_starts_with(cmd, "theme ")) {
+        const char *name = cmd + 6;
+        if (str_equal(name, "cyber") || str_equal(name, "matrix") || str_equal(name, "dr460n")) {
+            apply_theme(name);
+            print_color("Theme switched successfully.\n", LIGHT_MAGENTA);
+        } else print_color("Unknown theme. Choose cyber, matrix, or dr460n.\n", LIGHT_RED);
     } else if (str_equal(cmd, "color")) {
         accent_index = (accent_index + 1) % 4;
         color = (BLACK << 4) | accent_colors[accent_index];
@@ -277,12 +350,17 @@ static void run_command(const char *cmd)
 /* 6. The main function - boot.asm jumps here                          */
 /* ------------------------------------------------------------------ */
 
-void kernel_main(void)
+void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
 {
     char line[80];       /* holds what you are currently typing */
     int length = 0;
 
     setup_neon_palette();
+    /* Multiboot info: flags at +0, mem_lower at +4, mem_upper at +8. */
+    if (multiboot_magic == MULTIBOOT_BOOTLOADER_MAGIC && multiboot_info_addr) {
+        const uint32_t *mb = (const uint32_t *)multiboot_info_addr;
+        if (mb[0] & 1u) { boot_mem_lower_kb=mb[1]; boot_mem_upper_kb=mb[2]; }
+    }
     clear_screen();
     show_banner();
 
