@@ -154,12 +154,21 @@ static uint32_t pack_rgb(uint32_t rgb)
 
 static void put_pixel(uint32_t x, uint32_t y, uint32_t rgb)
 {
-    volatile uint32_t *row;
+    volatile uint8_t *pixel;
+    uint32_t packed;
     if (x >= fb.width || y >= fb.height)
         return;
 
-    row = (volatile uint32_t *)(fb.memory + y * fb.pitch);
-    row[x] = pack_rgb(rgb);
+    pixel = fb.memory + y * fb.pitch + x * (fb.pitch / fb.width);
+    packed = pack_rgb(rgb);
+    if (fb.pitch / fb.width == 3u) {
+        pixel[0] = (uint8_t)packed;
+        pixel[1] = (uint8_t)(packed >> 8);
+        pixel[2] = (uint8_t)(packed >> 16);
+    } else {
+        volatile uint32_t *dst = (volatile uint32_t *)pixel;
+        *dst = packed;
+    }
 }
 
 static void fill_rect(int x, int y, int width, int height, uint32_t rgb)
@@ -273,11 +282,11 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
     if (!(info->flags & MULTIBOOT_INFO_FRAMEBUFFER))
         return 2;
     if (info->framebuffer_type != FRAMEBUFFER_TYPE_RGB ||
-        info->framebuffer_bpp != 32)
+        (info->framebuffer_bpp != 24 && info->framebuffer_bpp != 32))
         return 3;
     if (info->framebuffer_width < 400u ||
         info->framebuffer_height < 320u ||
-        info->framebuffer_pitch < info->framebuffer_width * 4u)
+        info->framebuffer_pitch < info->framebuffer_width * (info->framebuffer_bpp / 8u))
         return 4;
     /* Paging is not enabled yet, so this 32-bit kernel needs a <=4 GiB address. */
     if ((info->framebuffer_addr >> 32) != 0 || info->framebuffer_addr == 0)
@@ -304,7 +313,7 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
         fb.red_pos + fb.red_size > 32 ||
         fb.green_pos + fb.green_size > 32 ||
         fb.blue_pos + fb.blue_size > 32) {
-        serial_text("Incomplete RGB masks; using XRGB8888 fallback.\\r\\n");
+        serial_text("Incomplete RGB masks; using standard RGB fallback.\\r\\n");
         fb.red_pos = 16;   fb.red_size = 8;
         fb.green_pos = 8;  fb.green_size = 8;
         fb.blue_pos = 0;   fb.blue_size = 8;
@@ -449,9 +458,11 @@ static int cursor_is_drawn;
 
 static uint32_t get_pixel(uint32_t x, uint32_t y)
 {
-    volatile uint32_t *row =
-        (volatile uint32_t *)(fb.memory + y * fb.pitch);
-    return row[x];
+    volatile uint8_t *pixel = fb.memory + y * fb.pitch + x * (fb.pitch / fb.width);
+    if (fb.pitch / fb.width == 3u)
+        return (uint32_t)pixel[0] | ((uint32_t)pixel[1] << 8) |
+               ((uint32_t)pixel[2] << 16);
+    return *(volatile uint32_t *)pixel;
 }
 
 static void restore_mouse_cursor(void)
