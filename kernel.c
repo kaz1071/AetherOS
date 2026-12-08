@@ -436,29 +436,87 @@ static int mouse_init(void)
     return 1;
 }
 
+#define CURSOR_WIDTH 12
+#define CURSOR_HEIGHT 18
+
+/* Save-under buffer: moving the pointer never repaints the desktop. */
+static uint32_t cursor_saved[CURSOR_HEIGHT][CURSOR_WIDTH];
+static int cursor_saved_x;
+static int cursor_saved_y;
+static int cursor_is_drawn;
+
+static uint32_t get_pixel(uint32_t x, uint32_t y)
+{
+    volatile uint32_t *row =
+        (volatile uint32_t *)(fb.memory + y * fb.pitch);
+    return row[x];
+}
+
+static void restore_mouse_cursor(void)
+{
+    int row, col;
+    if (!cursor_is_drawn)
+        return;
+
+    for (row = 0; row < CURSOR_HEIGHT; ++row) {
+        for (col = 0; col < CURSOR_WIDTH; ++col) {
+            int x = cursor_saved_x + col;
+            int y = cursor_saved_y + row;
+            if (x >= 0 && y >= 0 &&
+                x < (int)fb.width && y < (int)fb.height) {
+                volatile uint32_t *dst =
+                    (volatile uint32_t *)(fb.memory + (uint32_t)y * fb.pitch);
+                dst[x] = cursor_saved[row][col];
+            }
+        }
+    }
+    cursor_is_drawn = 0;
+}
+
 static void draw_mouse_cursor(void)
 {
-    static const uint16_t shape[18] = {
+    static const uint16_t shape[CURSOR_HEIGHT] = {
         0x800, 0xC00, 0xE00, 0xF00, 0xF80, 0xFC0,
         0xFE0, 0xFF0, 0xFF8, 0xFFC, 0xFE0, 0xCE0,
         0x860, 0x060, 0x070, 0x030, 0x030, 0x000
     };
     int row, col;
-    for (row = 0; row < 18; ++row) {
-        for (col = 0; col < 12; ++col) {
+
+    cursor_saved_x = cursor_x;
+    cursor_saved_y = cursor_y;
+
+    /* Capture the pixels that the cursor is about to cover. */
+    for (row = 0; row < CURSOR_HEIGHT; ++row) {
+        for (col = 0; col < CURSOR_WIDTH; ++col) {
+            int x = cursor_x + col;
+            int y = cursor_y + row;
+            cursor_saved[row][col] =
+                (x >= 0 && y >= 0 && x < (int)fb.width && y < (int)fb.height)
+                ? get_pixel((uint32_t)x, (uint32_t)y) : 0;
+        }
+    }
+
+    /* Draw only the 12x18 cursor, leaving every other pixel untouched. */
+    for (row = 0; row < CURSOR_HEIGHT; ++row) {
+        for (col = 0; col < CURSOR_WIDTH; ++col) {
             if (shape[row] & (1u << (11 - col))) {
-                put_pixel((uint32_t)(cursor_x + col), (uint32_t)(cursor_y + row),
-                          0x05020Du);
-                if (row > 0 && col > 0 &&
-                    (shape[row] & (1u << (12 - col))))
-                    put_pixel((uint32_t)(cursor_x + col), (uint32_t)(cursor_y + row),
-                              COLOR_CYAN);
+                int x = cursor_x + col;
+                int y = cursor_y + row;
+                if (x >= 0 && y >= 0 &&
+                    x < (int)fb.width && y < (int)fb.height) {
+                    uint32_t color = 0x05020Du;
+                    if (row > 0 && col > 0 &&
+                        (shape[row] & (1u << (12 - col))))
+                        color = COLOR_CYAN;
+                    put_pixel((uint32_t)x, (uint32_t)y, color);
+                }
             }
         }
     }
+    cursor_is_drawn = 1;
 }
 
-/* Redraw only after an input event; the cursor is painted last. */
+/* Full desktop redraw is reserved for actual window movement. */
 static void redraw_desktop(void)
 {
     draw_desktop();
@@ -508,9 +566,15 @@ static void mouse_handle_packet(const uint8_t packet[3])
             window_y = TASKBAR_Y - WINDOW_HEIGHT - 12;
     }
 
-    if (cursor_x != old_x || cursor_y != old_y ||
-        window_x != old_window_x || window_y != old_window_y)
+    if (window_x != old_window_x || window_y != old_window_y) {
+        /* Window contents changed position: repaint the desktop, then cursor. */
+        restore_mouse_cursor();
         redraw_desktop();
+    } else if (cursor_x != old_x || cursor_y != old_y) {
+        /* Ordinary pointer movement updates only the cursor's small footprint. */
+        restore_mouse_cursor();
+        draw_mouse_cursor();
+    }
 }
 
 static void mouse_poll(void)
