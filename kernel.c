@@ -557,24 +557,67 @@ static void redraw_desktop(void)
 }
 
 /*
- * Moving the window only repaints the rectangle swept by its old and new
- * positions. The window is constrained between the status bar and taskbar,
- * so this region contains only desktop background and scanlines.
+ * Move the existing window pixels in-place. Copy direction is chosen like
+ * memmove, so overlapping source/destination rectangles remain safe. Only
+ * the newly exposed desktop strips are painted; the window is never redrawn
+ * during a drag, avoiding the large flashing repaint.
  */
+static void write_raw_pixel(uint32_t x, uint32_t y, uint32_t value)
+{
+    volatile uint8_t *p = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+    p[2] = (uint8_t)(value >> 16);
+    if (fb.bpp == 32)
+        p[3] = (uint8_t)(value >> 24);
+}
+
+static void clear_desktop_rect(int x, int y, int width, int height)
+{
+    int row;
+    fill_rect(x, y, width, height, COLOR_BG);
+    for (row = (y < 120 ? 120 : y); row < y + height; ++row)
+        if ((row & 3) == 0)
+            draw_hline(x, row, width, 0x10062Au);
+}
+
 static void redraw_moved_window(int old_x, int old_y)
 {
-    int left = (old_x < window_x ? old_x : window_x) - 8;
-    int top = (old_y < window_y ? old_y : window_y) - 8;
-    int right_x = (old_x > window_x ? old_x : window_x) + WINDOW_WIDTH + 8;
-    int bottom_y = (old_y > window_y ? old_y : window_y) + WINDOW_HEIGHT + 8;
-    int y;
+    int old_left = old_x - 8, old_top = old_y - 8;
+    int new_left = window_x - 8, new_top = window_y - 8;
+    int width = WINDOW_WIDTH + 16, height = WINDOW_HEIGHT + 16;
+    int x_start = 0, x_end = width, x_step = 1;
+    int y_start = 0, y_end = height, y_step = 1;
+    int row, col;
+    int dx = new_left - old_left, dy = new_top - old_top;
 
-    fill_rect(left, top, right_x - left, bottom_y - top, COLOR_BG);
-    for (y = 120; y < SCREEN_HEIGHT; y += 4)
-        if (y >= top && y < bottom_y)
-            draw_hline(left, y, right_x - left, 0x10062Au);
+    if (dy > 0) { y_start = height - 1; y_end = -1; y_step = -1; }
+    else if (dy == 0 && dx > 0) { x_start = width - 1; x_end = -1; x_step = -1; }
 
-    draw_window();
+    for (row = y_start; row != y_end; row += y_step) {
+        for (col = x_start; col != x_end; col += x_step) {
+            int sx = old_left + col, sy = old_top + row;
+            int tx = new_left + col, ty = new_top + row;
+            if (sx >= 0 && sy >= 0 && tx >= 0 && ty >= 0 &&
+                sx < (int)fb.width && tx < (int)fb.width &&
+                sy < (int)fb.height && ty < (int)fb.height) {
+                write_raw_pixel((uint32_t)tx, (uint32_t)ty,
+                                get_pixel((uint32_t)sx, (uint32_t)sy));
+            }
+        }
+    }
+
+    /* Restore only the portions of the old window footprint now uncovered. */
+    if (dy > 0)
+        clear_desktop_rect(old_left, old_top, width, dy);
+    else if (dy < 0)
+        clear_desktop_rect(old_left, new_top + height, width, -dy);
+
+    if (dx > 0)
+        clear_desktop_rect(old_left, old_top, dx, height);
+    else if (dx < 0)
+        clear_desktop_rect(new_left + width, old_top, -dx, height);
+
     draw_mouse_cursor();
 }
 
