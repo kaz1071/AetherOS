@@ -180,6 +180,8 @@ static int str_starts_with(const char *text, const char *start)
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
 static uint32_t boot_mem_lower_kb = 0;
 static uint32_t boot_mem_upper_kb = 0;
+static uint8_t accent_colors[4] = { LIGHT_CYAN, LIGHT_MAGENTA, LIGHT_GREEN, YELLOW };
+static int accent_index = 0;
 static void cpuid(uint32_t leaf,uint32_t subleaf,uint32_t *a,uint32_t *b,uint32_t *c,uint32_t *d)
 {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf), "c"(subleaf));
@@ -283,9 +285,6 @@ static char read_key(void)
 /* ------------------------------------------------------------------ */
 /* 5. The shell (where you type commands)                              */
 /* ------------------------------------------------------------------ */
-
-static uint8_t accent_colors[4] = { LIGHT_CYAN, LIGHT_MAGENTA, LIGHT_GREEN, YELLOW };
-static int accent_index = 0;
 
 static void show_banner(void)
 {
