@@ -323,6 +323,17 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
     return 0;
 }
 
+static void draw_window(void)
+{
+    const int win_w = WINDOW_WIDTH;
+    const int win_h = WINDOW_HEIGHT;
+    const int win_x = window_x;
+    const int win_y = window_y;
+
+    /* Draw the window as a separate layer so dragging need not repaint the desktop. */
+    draw_window();
+}
+
 static void draw_desktop(void)
 {
     const int win_w = WINDOW_WIDTH;
@@ -538,10 +549,32 @@ static void draw_mouse_cursor(void)
     cursor_is_drawn = 1;
 }
 
-/* Full desktop redraw is reserved for actual window movement. */
+/* Full desktop redraw is used only at startup. */
 static void redraw_desktop(void)
 {
     draw_desktop();
+    draw_mouse_cursor();
+}
+
+/*
+ * Moving the window only repaints the rectangle swept by its old and new
+ * positions. The window is constrained between the status bar and taskbar,
+ * so this region contains only desktop background and scanlines.
+ */
+static void redraw_moved_window(int old_x, int old_y)
+{
+    int left = (old_x < window_x ? old_x : window_x) - 8;
+    int top = (old_y < window_y ? old_y : window_y) - 8;
+    int right_x = (old_x > window_x ? old_x : window_x) + WINDOW_WIDTH + 8;
+    int bottom_y = (old_y > window_y ? old_y : window_y) + WINDOW_HEIGHT + 8;
+    int y;
+
+    fill_rect(left, top, right_x - left, bottom_y - top, COLOR_BG);
+    for (y = 120; y < SCREEN_HEIGHT; y += 4)
+        if (y >= top && y < bottom_y)
+            draw_hline(left, y, right_x - left, 0x10062Au);
+
+    draw_window();
     draw_mouse_cursor();
 }
 
@@ -589,9 +622,9 @@ static void mouse_handle_packet(const uint8_t packet[3])
     }
 
     if (window_x != old_window_x || window_y != old_window_y) {
-        /* Window contents changed position: repaint the desktop, then cursor. */
+        /* Restore and repaint only the old/new window area, not the whole screen. */
         restore_mouse_cursor();
-        redraw_desktop();
+        redraw_moved_window(old_window_x, old_window_y);
     } else if (cursor_x != old_x || cursor_y != old_y) {
         /* Ordinary pointer movement updates only the cursor's small footprint. */
         restore_mouse_cursor();
