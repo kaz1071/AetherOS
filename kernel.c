@@ -176,6 +176,67 @@ static int str_starts_with(const char *text, const char *start)
 }
 
 /* ------------------------------------------------------------------ */
+/* System information (shown only when the sysinfo command is used)     */
+/* ------------------------------------------------------------------ */
+
+#define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
+static uint32_t boot_mem_lower_kb = 0;
+static uint32_t boot_mem_upper_kb = 0;
+
+static void print_number(uint32_t value)
+{
+    char digits[10];
+    int count = 0;
+    if (value == 0) { putchar('0'); return; }
+    while (value && count < 10) {
+        digits[count++] = (char)('0' + value % 10);
+        value /= 10;
+    }
+    while (count) putchar(digits[--count]);
+}
+
+static void print_cpu_info(void)
+{
+    uint32_t a, b, c, d;
+    char vendor[13];
+    __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0), "c"(0));
+    vendor[0]=(char)b; vendor[1]=(char)(b>>8); vendor[2]=(char)(b>>16); vendor[3]=(char)(b>>24);
+    vendor[4]=(char)d; vendor[5]=(char)(d>>8); vendor[6]=(char)(d>>16); vendor[7]=(char)(d>>24);
+    vendor[8]=(char)c; vendor[9]=(char)(c>>8); vendor[10]=(char)(c>>16); vendor[11]=(char)(c>>24);
+    vendor[12]=0;
+    print(vendor);
+    if (a >= 1) {
+        __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
+        print(" (family ");
+        print_number(((a >> 8) & 0xF) + ((a >> 20) & 0xFF));
+        print(", model ");
+        print_number(((a >> 4) & 0xF) | (((a >> 16) & 0xF) << 4));
+        print(")");
+    }
+}
+
+static void show_sysinfo(void)
+{
+    print_color("          /\\\\\n", LIGHT_CYAN);
+    print_color("         /  \\\\\n", LIGHT_CYAN);
+    print_color("        / /\\\\ \\\\\n", LIGHT_CYAN);
+    print_color("       / /  \\\\ \\\\\n", LIGHT_MAGENTA);
+    print_color("      /_/____\\\\_\\\\\n", LIGHT_MAGENTA);
+    print_color("     A E T H E R\n\n", LIGHT_GREEN);
+    print_color("  OS:      ", LIGHT_MAGENTA); print("AetherOS 0.2\n");
+    print_color("  CPU:     ", LIGHT_MAGENTA); print_cpu_info(); print("\n");
+    print_color("  RAM:     ", LIGHT_MAGENTA);
+    if (boot_mem_lower_kb || boot_mem_upper_kb) {
+        print_number((boot_mem_lower_kb + 1024u + boot_mem_upper_kb) / 1024u);
+        print(" MB (Multiboot-reported)\n");
+    } else {
+        print("Unavailable (no Multiboot memory data)\n");
+    }
+    print_color("  Shell:   ", LIGHT_MAGENTA); print("Aether command shell\n");
+    print_color("  Build:   ", LIGHT_MAGENTA); print("32-bit x86 freestanding kernel\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* 4. The keyboard                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -249,11 +310,14 @@ static void run_command(const char *cmd)
         print("  help     - show this list\n");
         print("  clear    - clean the screen\n");
         print("  about    - about AetherOS\n");
+        print("  sysinfo  - show system information\n");
         print("  color    - switch the neon text color\n");
         print("  echo hi  - print whatever you type after echo\n");
         print("  reboot   - restart the computer\n");
     } else if (str_equal(cmd, "clear")) {
         clear_screen();
+    } else if (str_equal(cmd, "sysinfo")) {
+        show_sysinfo();
     } else if (str_equal(cmd, "about")) {
         print_color("AetherOS 0.1", LIGHT_MAGENTA);
         print(" - built from scratch in C and Assembly.\n");
@@ -277,12 +341,16 @@ static void run_command(const char *cmd)
 /* 6. The main function - boot.asm jumps here                          */
 /* ------------------------------------------------------------------ */
 
-void kernel_main(void)
+void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
 {
     char line[80];       /* holds what you are currently typing */
     int length = 0;
 
     setup_neon_palette();
+    if (multiboot_magic == MULTIBOOT_BOOTLOADER_MAGIC && multiboot_info_addr) {
+        const uint32_t *mb = (const uint32_t *)multiboot_info_addr;
+        if (mb[0] & 1u) { boot_mem_lower_kb = mb[1]; boot_mem_upper_kb = mb[2]; }
+    }
     clear_screen();
     show_banner();
 
