@@ -2,6 +2,7 @@
 # NOTE: lines under a target must start with a TAB, not spaces.
 
 CFLAGS = -m32 -ffreestanding -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables -O2 -Wall -Wextra -c
+QEMU_RAM ?= 256M
 
 all: aetheros.elf
 
@@ -19,7 +20,7 @@ aetheros.elf: boot.o kernel.o linker.ld
 
 # "make run" builds, then starts QEMU
 run: aetheros.elf
-	qemu-system-i386 -kernel aetheros.elf
+	qemu-system-i386 -m $(QEMU_RAM) -kernel aetheros.elf
 
 # "make clean" deletes the files the build made
 clean:
