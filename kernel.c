@@ -517,10 +517,12 @@ static void mouse_poll(void)
     uint8_t status, value;
 
     status = serial_in(0x64);
-    if (!(status & 0x01u) || !(status & 0x20u))
-        return;                    /* No auxiliary-device byte is waiting. */
+    if (!(status & 0x01u))
+        return;                    /* Output buffer is empty. */
 
     value = serial_in(0x60);
+    if (!(status & 0x20u))
+        return;                    /* Discard keyboard data; this driver handles mouse only. */
     if (packet_index == 0 && !(value & 0x08u))
         return;                    /* Synchronize on the packet's always-set bit. */
 
