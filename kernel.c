@@ -287,7 +287,7 @@ void kernel_main(void)
     show_banner();
 
     while (1) {
-        print_color("neon> ", LIGHT_MAGENTA);
+        print_color("aether> ", LIGHT_MAGENTA);
         length = 0;
 
         while (1) {
