@@ -330,15 +330,57 @@ static int inside_rounded_rect(int px, int py, int x, int y,
     return dx * dx + dy * dy <= radius * radius;
 }
 
+/* Test a quarter-pixel sample against a rounded rectangle's true curve. */
+static int rounded_sample_inside(int sx4, int sy4, int x, int y,
+                                 int width, int height, int radius)
+{
+    int left = x * 4, top = y * 4;
+    int right = (x + width) * 4, bottom = (y + height) * 4;
+    int cx = sx4, cy = sy4, dx = 0, dy = 0;
+    int r4 = radius * 4;
+    if (cx < left || cy < top || cx >= right || cy >= bottom)
+        return 0;
+    if (radius <= 0)
+        return 1;
+    if (cx < left + r4 && cy < top + r4) {
+        dx = left + r4 - cx; dy = top + r4 - cy;
+    } else if (cx >= right - r4 && cy < top + r4) {
+        dx = cx - (right - r4); dy = top + r4 - cy;
+    } else if (cx < left + r4 && cy >= bottom - r4) {
+        dx = left + r4 - cx; dy = cy - (bottom - r4);
+    } else if (cx >= right - r4 && cy >= bottom - r4) {
+        dx = cx - (right - r4); dy = cy - (bottom - r4);
+    } else {
+        return 1;
+    }
+    return dx * dx + dy * dy <= r4 * r4;
+}
+
+/* 4x4 coverage sampling gives rounded panels genuinely soft pixel edges. */
 static void rounded_fill_rect(int x, int y, int width, int height,
                               int radius, uint32_t rgb)
 {
     int px, py;
     if (width <= 0 || height <= 0) return;
-    for (py = y; py < y + height; ++py)
-        for (px = x; px < x + width; ++px)
-            if (inside_rounded_rect(px, py, x, y, width, height, radius))
-                put_pixel((uint32_t)px, (uint32_t)py, rgb);
+    for (py = y; py < y + height; ++py) {
+        for (px = x; px < x + width; ++px) {
+            int sx, sy, covered = 0;
+            uint8_t alpha;
+            for (sy = 0; sy < 4; ++sy)
+                for (sx = 0; sx < 4; ++sx)
+                    covered += rounded_sample_inside(px * 4 + sx,
+                        py * 4 + sy, x, y, width, height, radius);
+            if (covered) {
+                alpha = (uint8_t)((covered * 255) / 16);
+                if (alpha == 255)
+                    put_pixel((uint32_t)px, (uint32_t)py, rgb);
+                else {
+                    uint32_t base = read_framebuffer_rgb((uint32_t)px, (uint32_t)py);
+                    put_pixel((uint32_t)px, (uint32_t)py, blend_rgb(base, rgb, alpha));
+                }
+            }
+        }
+    }
 }
 
 static void rounded_outline(int x, int y, int width, int height,
@@ -401,35 +443,62 @@ static void darken_rounded_rect(int x, int y, int width, int height,
     }
 }
 
-/* Native 8x16 bitmap glyphs: no pixel-doubled 8x8 characters. */
+/* 8x16 glyph source with 4x4 coverage sampling at fractional display sizes.
+ * Scale 2 = 8x16, scale 3 = 12x24, scale 4 = 16x32.
+ * Coverage is alpha blended over the live framebuffer for smooth edges.
+ */
 #include "font8x16_basic.h"
 
 static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
 {
     int origin_x = x;
-    if (scale < 1) scale = 1;
+    int glyph_width, glyph_height, advance;
+    if (scale < 2) scale = 2;
+    glyph_width = 4 * scale;
+    glyph_height = 8 * scale;
+    advance = glyph_width + 2;
+
     while (*text) {
         uint8_t ch = (uint8_t)*text++;
         int px, py;
         if (ch == '\n') {
-            y += 17 * scale;
+            y += glyph_height + 3;
             x = origin_x;
             continue;
         }
         if (ch >= 128u) ch = '?';
-        for (py = 0; py < 16 * scale; ++py) {
-            uint8_t row = font8x16_basic[ch][py / scale];
-            for (px = 0; px < 8 * scale; ++px) {
-                if (row & (0x80u >> (px / scale))) {
-                    int dx = x + px;
-                    int dy = y + py;
+
+        for (py = 0; py < glyph_height; ++py) {
+            for (px = 0; px < glyph_width; ++px) {
+                int sx, sy, covered = 0;
+                uint8_t alpha;
+                for (sy = 0; sy < 4; ++sy) {
+                    for (sx = 0; sx < 4; ++sx) {
+                        int source_x = ((px * 4 + sx) * 8) / (glyph_width * 4);
+                        int source_y = ((py * 4 + sy) * 16) / (glyph_height * 4);
+                        uint8_t row = font8x16_basic[ch][source_y];
+                        covered += (row & (0x80u >> source_x)) != 0;
+                    }
+                }
+                if (!covered) continue;
+                alpha = (uint8_t)((covered * 255) / 16);
+                {
+                    int dx = x + px, dy = y + py;
                     if (dx >= 0 && dy >= 0 &&
-                        dx < (int)fb.width && dy < (int)fb.height)
-                        put_pixel((uint32_t)dx, (uint32_t)dy, rgb);
+                        dx < (int)fb.width && dy < (int)fb.height) {
+                        if (alpha == 255)
+                            put_pixel((uint32_t)dx, (uint32_t)dy, rgb);
+                        else {
+                            uint32_t base = read_framebuffer_rgb((uint32_t)dx,
+                                                                 (uint32_t)dy);
+                            put_pixel((uint32_t)dx, (uint32_t)dy,
+                                      blend_rgb(base, rgb, alpha));
+                        }
+                    }
                 }
             }
         }
-        x += 9 * scale;
+        x += advance;
     }
 }
 
@@ -509,8 +578,14 @@ static void draw_window(void)
     const int win_x = window_x;
     const int win_y = window_y;
 
-    /* Offset, rounded shadow is painted before the panel so it floats above wallpaper. */
-    darken_rounded_rect(win_x + 7, win_y + 7, win_w, win_h, 12, 82);
+    /* Eight low-opacity layers approximate a soft shadow without runtime blur. */
+    {
+        int spread;
+        for (spread = 8; spread >= 1; --spread)
+            darken_rounded_rect(win_x + 7 - spread, win_y + 7 - spread,
+                win_w + spread * 2, win_h + spread * 2,
+                12 + spread, (uint8_t)(3 + (8 - spread) * 2));
+    }
 
     /* Subtle rounded neon halo, followed by the dim structural glass rim. */
     rounded_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 18, 3, 0x35104Au);
@@ -534,18 +609,18 @@ static void draw_window(void)
     draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
 
     /* Window title and desktop information. */
-    draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 1);
-    draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 1);
-    draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 1);
-    draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 1);
+    draw_text(win_x + 28, win_y + 16, "AETHEROS DESKTOP", COLOR_WHITE, 3);
+    draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 3);
+    draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 3);
+    draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 3);
 
     /* Keep the activity strip and labels inside shorter windows too. */
     fill_rect(win_x + 28, win_y + (win_h * 76) / 100, win_w / 3, 4, COLOR_CYAN);
     fill_rect(win_x + 32 + win_w / 3, win_y + (win_h * 76) / 100, win_w / 5, 4, COLOR_MAGENTA);
     fill_rect(win_x + 36 + (win_w * 8) / 15, win_y + (win_h * 76) / 100,
               win_w - (win_w * 8) / 15 - 64, 4, 0x56305Fu);
-    draw_text(win_x + 28, win_y + (win_h * 86) / 100, "SYSTEM ONLINE", COLOR_CYAN, 1);
-    draw_text(win_x + win_w - 170, win_y + (win_h * 86) / 100, "PIXEL GRAPHICS", COLOR_MAGENTA, 1);
+    draw_text(win_x + 28, win_y + (win_h * 86) / 100, "SYSTEM ONLINE", COLOR_CYAN, 2);
+    draw_text(win_x + win_w - 170, win_y + (win_h * 86) / 100, "PIXEL GRAPHICS", COLOR_MAGENTA, 2);
 }
 
 static void draw_desktop(void)
@@ -560,8 +635,8 @@ static void draw_desktop(void)
     fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
     fill_rect(0, 70, SCREEN_WIDTH, 2, 0x007B70u);
     fill_rect(0, 73, SCREEN_WIDTH, 3, COLOR_CYAN);
-    draw_text(30, 22, "AETHEROS", COLOR_CYAN, 2);
-    draw_text((int)fb.width - 145, 29, "VBE FRAMEBUFFER", COLOR_WHITE, 1);
+    draw_text(30, 18, "AETHEROS", COLOR_CYAN, 4);
+    draw_text((int)fb.width - 225, 25, "VBE FRAMEBUFFER", COLOR_WHITE, 3);
 
     /* Draw the window independently for efficient dragging. */
     draw_window();
@@ -574,11 +649,11 @@ static void draw_desktop(void)
     glass_rect(18, TASKBAR_Y + 9, 92, 29, 0xF0C8FFu, 150);
     fill_rect(20, TASKBAR_Y + 10, 88, 1, 0xB47CCAu);
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
-    draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
-    draw_text(132, TASKBAR_Y + 19, "AETHEROS PIXEL DESKTOP", COLOR_CYAN, 1);
-    draw_text((int)fb.width - 154, TASKBAR_Y + 19,
+    draw_text(39, TASKBAR_Y + 15, "MENU", COLOR_WHITE, 2);
+    draw_text(132, TASKBAR_Y + 15, "AETHEROS PIXEL DESKTOP", COLOR_CYAN, 2);
+    draw_text((int)fb.width - 126, TASKBAR_Y + 15,
               mouse_available ? "MOUSE READY" : "NO MOUSE",
-              COLOR_MUTED, 1);
+              COLOR_MUTED, 2);
 }
 
 
