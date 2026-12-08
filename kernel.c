@@ -211,11 +211,11 @@ static void print_cpu_info(void)
 static void show_sysinfo(void)
 {
     /* The AETHER pyramid mark, matching the supplied reference. */
-    print_color("          /\\\\n",LIGHT_CYAN);
-    print_color("         /  \\\\\n",LIGHT_CYAN);
-    print_color("        / /\\ \\\\\n",LIGHT_CYAN);
-    print_color("       / /  \\ \\\\\n",LIGHT_MAGENTA);
-    print_color("      /_/____\\_\\\\n",LIGHT_MAGENTA);
+    print_color("          /\\\n",LIGHT_CYAN);
+    print_color("         /  \\\n",LIGHT_CYAN);
+    print_color("        / /\\ \\\n",LIGHT_CYAN);
+    print_color("       / /  \\ \\\n",LIGHT_MAGENTA);
+    print_color("      /_/____\\_\\\n",LIGHT_MAGENTA);
     print_color("     A E T H E R\n\n",LIGHT_GREEN);
     print_color("  OS:      ",LIGHT_MAGENTA); print("AetherOS 0.2\n");
     print_color("  CPU:     ",LIGHT_MAGENTA); print_cpu_info(); print("\n");
