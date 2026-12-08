@@ -197,7 +197,10 @@ static void print_cpu_info(void)
 {
     uint32_t a,b,c,d; char vendor[13];
     cpuid(0,0,&a,&b,&c,&d);
-    *(uint32_t *)&vendor[0]=b; *(uint32_t *)&vendor[4]=d; *(uint32_t *)&vendor[8]=c; vendor[12]=0;
+    vendor[0]=(char)(b); vendor[1]=(char)(b>>8); vendor[2]=(char)(b>>16); vendor[3]=(char)(b>>24);
+    vendor[4]=(char)(d); vendor[5]=(char)(d>>8); vendor[6]=(char)(d>>16); vendor[7]=(char)(d>>24);
+    vendor[8]=(char)(c); vendor[9]=(char)(c>>8); vendor[10]=(char)(c>>16); vendor[11]=(char)(c>>24);
+    vendor[12]=0;
     print(vendor);
     if (a>=1) {
         cpuid(1,0,&a,&b,&c,&d);
@@ -214,7 +217,7 @@ static void show_sysinfo(void)
     print_color("  CPU:     ",LIGHT_MAGENTA); print_cpu_info(); print("\n");
     print_color("  RAM:     ",LIGHT_MAGENTA);
     if (boot_mem_upper_kb || boot_mem_lower_kb) {
-        print_number((boot_mem_lower_kb+boot_mem_upper_kb)/1024);
+        print_number((boot_mem_lower_kb+1024u+boot_mem_upper_kb)/1024);
         print(" MB (Multiboot-reported)\n");
     } else print("Unavailable (no Multiboot memory data)\n");
     print_color("  Shell:   ",LIGHT_MAGENTA); print("Aether command shell\n");
