@@ -1,0 +1,312 @@
+/*
+ * kernel.c - NeonOS: a tiny neon-colored OS with a keyboard shell.
+ * No libraries are available here (there is no OS under us yet!),
+ * so we write everything ourselves.
+ */
+
+#include <stdint.h>   /* gives us uint8_t, uint16_t, etc. (works without an OS) */
+
+/* ------------------------------------------------------------------ */
+/* 1. Talking to hardware ports                                        */
+/* ------------------------------------------------------------------ */
+
+/* Send one byte to a hardware port (like writing a note to a device). */
+static inline void outb(uint16_t port, uint8_t value)
+{
+    __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+/* Read one byte from a hardware port. */
+static inline uint8_t inb(uint16_t port)
+{
+    uint8_t value;
+    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. The screen (VGA text mode)                                       */
+/* ------------------------------------------------------------------ */
+
+#define VGA_MEMORY ((volatile uint16_t *)0xB8000)  /* screen lives here in memory */
+#define WIDTH  80
+#define HEIGHT 25
+
+/* The 16 color numbers the screen understands. */
+enum {
+    BLACK = 0, BLUE = 1, GREEN = 2, CYAN = 3, RED = 4, MAGENTA = 5,
+    BROWN = 6, LIGHT_GREY = 7, DARK_GREY = 8, LIGHT_BLUE = 9,
+    LIGHT_GREEN = 10, LIGHT_CYAN = 11, LIGHT_RED = 12,
+    LIGHT_MAGENTA = 13, YELLOW = 14, WHITE = 15
+};
+
+static int cursor_x = 0;   /* which column we are writing to */
+static int cursor_y = 0;   /* which row we are writing to */
+static uint8_t color = (BLACK << 4) | LIGHT_CYAN;  /* background<<4 | text color */
+
+/* Change the real color of a color number, so we get TRUE neon colors.
+ * red, green, blue go from 0 (none) to 63 (full). */
+static void set_palette(int color_number, uint8_t r, uint8_t g, uint8_t b)
+{
+    /* On VGA, colors 0-7 use slots 0-7, and colors 8-15 use slots 56-63. */
+    uint8_t slot = (color_number < 8) ? color_number : (56 + color_number - 8);
+    outb(0x3C8, slot);   /* choose which slot to edit */
+    outb(0x3C9, r);      /* then send red, green, blue */
+    outb(0x3C9, g);
+    outb(0x3C9, b);
+}
+
+/* Give the OS its neon look. */
+static void setup_neon_palette(void)
+{
+    set_palette(BLACK,         3,  0,  8);   /* deep dark purple background */
+    set_palette(LIGHT_CYAN,    0, 63, 63);   /* neon cyan */
+    set_palette(LIGHT_MAGENTA, 63, 0, 50);   /* hot pink */
+    set_palette(LIGHT_GREEN,  14, 63,  0);   /* neon green */
+    set_palette(YELLOW,       63, 58,  0);   /* neon yellow */
+    set_palette(LIGHT_BLUE,   10, 25, 63);   /* electric blue */
+    set_palette(DARK_GREY,    25, 20, 35);   /* soft purple-grey */
+}
+
+/* Move the blinking cursor to match cursor_x and cursor_y. */
+static void update_cursor(void)
+{
+    uint16_t pos = cursor_y * WIDTH + cursor_x;
+    outb(0x3D4, 0x0F);
+    outb(0x3D5, (uint8_t)(pos & 0xFF));
+    outb(0x3D4, 0x0E);
+    outb(0x3D5, (uint8_t)((pos >> 8) & 0xFF));
+}
+
+/* Put one character + color into one spot on the screen.
+ * Each screen cell is 16 bits: low 8 = the letter, high 8 = the color. */
+static void put_at(char c, uint8_t col, int x, int y)
+{
+    VGA_MEMORY[y * WIDTH + x] = (uint16_t)c | ((uint16_t)col << 8);
+}
+
+/* Erase the whole screen and put the cursor at the top-left. */
+static void clear_screen(void)
+{
+    for (int y = 0; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++)
+            put_at(' ', color, x, y);
+    cursor_x = 0;
+    cursor_y = 0;
+    update_cursor();
+}
+
+/* Move everything up one row to make room at the bottom. */
+static void scroll(void)
+{
+    for (int y = 1; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++)
+            VGA_MEMORY[(y - 1) * WIDTH + x] = VGA_MEMORY[y * WIDTH + x];
+    for (int x = 0; x < WIDTH; x++)
+        put_at(' ', color, x, HEIGHT - 1);
+    cursor_y = HEIGHT - 1;
+}
+
+/* Print one character, handling new lines and backspace. */
+static void putchar(char c)
+{
+    if (c == '\n') {
+        cursor_x = 0;
+        cursor_y++;
+    } else if (c == '\b') {
+        if (cursor_x > 0) {
+            cursor_x--;
+            put_at(' ', color, cursor_x, cursor_y);
+        }
+    } else {
+        put_at(c, color, cursor_x, cursor_y);
+        cursor_x++;
+    }
+    if (cursor_x >= WIDTH) {      /* ran off the right edge: wrap to next line */
+        cursor_x = 0;
+        cursor_y++;
+    }
+    if (cursor_y >= HEIGHT)       /* ran off the bottom: scroll */
+        scroll();
+    update_cursor();
+}
+
+/* Print a whole string (text ending in a 0 byte). */
+static void print(const char *s)
+{
+    while (*s) {
+        putchar(*s);
+        s++;
+    }
+}
+
+/* Print a string in a specific text color, then switch back. */
+static void print_color(const char *s, uint8_t text_color)
+{
+    uint8_t old = color;
+    color = (color & 0xF0) | text_color;   /* keep background, change text */
+    print(s);
+    color = old;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Small string helpers (we have no standard library!)              */
+/* ------------------------------------------------------------------ */
+
+/* Returns 1 if the two strings are exactly the same, otherwise 0. */
+static int str_equal(const char *a, const char *b)
+{
+    while (*a && *b) {
+        if (*a != *b) return 0;
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+/* Returns 1 if "text" begins with "start", otherwise 0. */
+static int str_starts_with(const char *text, const char *start)
+{
+    while (*start) {
+        if (*text != *start) return 0;
+        text++;
+        start++;
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. The keyboard                                                     */
+/* ------------------------------------------------------------------ */
+
+/* Maps a key's "scancode" number to the letter it types. */
+static const char scancode_normal[58] = {
+    0, 27, '1','2','3','4','5','6','7','8','9','0','-','=', '\b',
+    '\t', 'q','w','e','r','t','y','u','i','o','p','[',']', '\n',
+    0, 'a','s','d','f','g','h','j','k','l',';','\'','`',
+    0, '\\','z','x','c','v','b','n','m',',','.','/', 0,
+    '*', 0, ' '
+};
+
+/* Same thing, but when Shift is held down. */
+static const char scancode_shift[58] = {
+    0, 27, '!','@','#','$','%','^','&','*','(',')','_','+', '\b',
+    '\t', 'Q','W','E','R','T','Y','U','I','O','P','{','}', '\n',
+    0, 'A','S','D','F','G','H','J','K','L',':','"','~',
+    0, '|','Z','X','C','V','B','N','M','<','>','?', 0,
+    '*', 0, ' '
+};
+
+static int shift_held = 0;
+
+/* Wait until a key is typed, then return the character (0 if not a letter key). */
+static char read_key(void)
+{
+    while (1) {
+        /* Bit 0 of port 0x64 is 1 when a key is waiting for us. */
+        if (!(inb(0x64) & 1))
+            continue;
+
+        uint8_t code = inb(0x60);          /* read the scancode */
+
+        if (code == 0x2A || code == 0x36) { shift_held = 1; continue; } /* Shift down */
+        if (code == 0xAA || code == 0xB6) { shift_held = 0; continue; } /* Shift up */
+        if (code & 0x80) continue;         /* a key was RELEASED: ignore it */
+
+        if (code < 58) {
+            char c = shift_held ? scancode_shift[code] : scancode_normal[code];
+            if (c) return c;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. The shell (where you type commands)                              */
+/* ------------------------------------------------------------------ */
+
+static uint8_t accent_colors[4] = { LIGHT_CYAN, LIGHT_MAGENTA, LIGHT_GREEN, YELLOW };
+static int accent_index = 0;
+
+static void show_banner(void)
+{
+    print_color("  _   _                  ___  ____  \n", LIGHT_MAGENTA);
+    print_color(" | \\ | | ___  ___  _ __ / _ \\/ ___| \n", LIGHT_MAGENTA);
+    print_color(" |  \\| |/ _ \\/ _ \\| '_ \\ | | \\___ \\ \n", LIGHT_CYAN);
+    print_color(" | |\\  |  __/ (_) | | | | |_| |___) |\n", LIGHT_CYAN);
+    print_color(" |_| \\_|\\___|\\___/|_| |_|\\___/|____/ \n", LIGHT_GREEN);
+    print("\n");
+    print_color(" Welcome to NeonOS! Type ", LIGHT_GREY);
+    print_color("help", YELLOW);
+    print_color(" to see what I can do.\n\n", LIGHT_GREY);
+}
+
+static void run_command(const char *cmd)
+{
+    if (cmd[0] == 0) {
+        return;                              /* empty line: do nothing */
+    } else if (str_equal(cmd, "help")) {
+        print_color("Commands:\n", YELLOW);
+        print("  help     - show this list\n");
+        print("  clear    - clean the screen\n");
+        print("  about    - about NeonOS\n");
+        print("  color    - switch the neon text color\n");
+        print("  echo hi  - print whatever you type after echo\n");
+        print("  reboot   - restart the computer\n");
+    } else if (str_equal(cmd, "clear")) {
+        clear_screen();
+    } else if (str_equal(cmd, "about")) {
+        print_color("NeonOS 0.1", LIGHT_MAGENTA);
+        print(" - built from scratch in C and Assembly.\n");
+    } else if (str_equal(cmd, "color")) {
+        accent_index = (accent_index + 1) % 4;
+        color = (BLACK << 4) | accent_colors[accent_index];
+        print("Color changed!\n");
+    } else if (str_starts_with(cmd, "echo ")) {
+        print(cmd + 5);                      /* skip the 5 characters "echo " */
+        print("\n");
+    } else if (str_equal(cmd, "reboot")) {
+        outb(0x64, 0xFE);                    /* tell the keyboard chip to reset the CPU */
+    } else {
+        print_color("Unknown command: ", LIGHT_RED);
+        print(cmd);
+        print("\n");
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 6. The main function - boot.asm jumps here                          */
+/* ------------------------------------------------------------------ */
+
+void kernel_main(void)
+{
+    char line[80];       /* holds what you are currently typing */
+    int length = 0;
+
+    setup_neon_palette();
+    clear_screen();
+    show_banner();
+
+    while (1) {
+        print_color("neon> ", LIGHT_MAGENTA);
+        length = 0;
+
+        while (1) {
+            char c = read_key();
+
+            if (c == '\n') {                 /* Enter pressed: run the command */
+                putchar('\n');
+                line[length] = 0;            /* end the string with a 0 byte */
+                run_command(line);
+                break;
+            } else if (c == '\b') {          /* Backspace: delete last letter */
+                if (length > 0) {
+                    length--;
+                    putchar('\b');
+                }
+            } else if (c >= ' ' && length < 78) {   /* normal printable key */
+                line[length++] = c;
+                putchar(c);
+            }
+        }
+    }
+}
