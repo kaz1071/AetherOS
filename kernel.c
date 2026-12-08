@@ -222,6 +222,36 @@ static void draw_outline(int x, int y, int width, int height,
     fill_rect(x + width - thickness, y, thickness, height, rgb);
 }
 
+/* Blend a tint over the static wallpaper to create lightweight faux glass. */
+static uint32_t blend_rgb(uint32_t background, uint32_t tint, uint8_t alpha)
+{
+    uint32_t inverse = 255u - alpha;
+    uint32_t red = ((((background >> 16) & 0xFFu) * inverse) +
+                    (((tint >> 16) & 0xFFu) * alpha)) / 255u;
+    uint32_t green = ((((background >> 8) & 0xFFu) * inverse) +
+                      (((tint >> 8) & 0xFFu) * alpha)) / 255u;
+    uint32_t blue = (((background & 0xFFu) * inverse) +
+                     ((tint & 0xFFu) * alpha)) / 255u;
+    return (red << 16) | (green << 8) | blue;
+}
+
+static void glass_rect(int x, int y, int width, int height,
+                       uint32_t tint, uint8_t alpha)
+{
+    int px, py;
+    if (width <= 0 || height <= 0)
+        return;
+    for (py = y; py < y + height; ++py) {
+        uint32_t base = wallpaper_color(py);
+        if (py >= 120 && (py & 7) == 0)
+            base = 0x1A0B3Bu;
+        for (px = x; px < x + width; ++px)
+            if (px >= 0 && py >= 0)
+                put_pixel((uint32_t)px, (uint32_t)py,
+                          blend_rgb(base, tint, alpha));
+    }
+}
+
 /* Compact 5x7 uppercase font: A-Z, 0-9, space, dash, colon, period. */
 static const uint8_t font[40][7] = {
     {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
@@ -357,10 +387,13 @@ static void draw_window(void)
     /* Layered outer edges simulate a soft neon glow. */
     draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
     draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
-    fill_rect(win_x, win_y, win_w, win_h, COLOR_PANEL);
+    /* Translucent violet body and brighter frosted-glass title pane. */
+    glass_rect(win_x, win_y, win_w, win_h, 0x32145Fu, 205);
     draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
-    fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x21103Cu);
+    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x713A91u, 190);
+    fill_rect(win_x + 3, win_y + 3, win_w - 6, 2, 0xA77BC0u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
+    draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
 
     /* Window title and desktop information. */
     draw_text(win_x + 28, win_y + 20, "AETHEROS DESKTOP", COLOR_WHITE, 2);
@@ -383,7 +416,8 @@ static void draw_desktop(void)
     draw_wallpaper();
 
     /* Top status bar: magenta upper glow and cyan lower edge. */
-    fill_rect(0, 0, SCREEN_WIDTH, 76, COLOR_BAR);
+    glass_rect(0, 0, SCREEN_WIDTH, 76, 0x35145Au, 205);
+    fill_rect(0, 5, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, 0, SCREEN_WIDTH, 2, COLOR_MAGENTA);
     fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
     fill_rect(0, 70, SCREEN_WIDTH, 2, 0x007B70u);
@@ -395,10 +429,12 @@ static void draw_desktop(void)
     draw_window();
 
     /* Bottom taskbar with a simple launcher button and system label. */
-    fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x190A32u);
+    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x35145Au, 215);
+    fill_rect(0, TASKBAR_Y + 3, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, 2, COLOR_CYAN);
     fill_rect(0, TASKBAR_Y + 2, SCREEN_WIDTH, 1, 0x00665Fu);
-    fill_rect(18, TASKBAR_Y + 9, 92, 29, 0x281044u);
+    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0x78318Du, 205);
+    fill_rect(20, TASKBAR_Y + 10, 88, 1, 0xB47CCAu);
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
     draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
     draw_text(132, TASKBAR_Y + 19, "AETHEROS PIXEL DESKTOP", COLOR_CYAN, 1);
