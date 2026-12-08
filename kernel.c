@@ -58,6 +58,50 @@ typedef struct {
 
 static framebuffer_t fb;
 
+/* COM1 serial diagnostics: visible in QEMU with -serial stdio. */
+static void serial_out(uint16_t port, uint8_t value)
+{
+    __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static uint8_t serial_in(uint16_t port)
+{
+    uint8_t value;
+    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+static void serial_init(void)
+{
+    serial_out(0x3F9, 0x00);
+    serial_out(0x3FB, 0x80);
+    serial_out(0x3F8, 0x03);
+    serial_out(0x3F9, 0x00);
+    serial_out(0x3FB, 0x03);
+    serial_out(0x3FA, 0xC7);
+    serial_out(0x3FC, 0x0B);
+}
+
+static void serial_char(char value)
+{
+    while (!(serial_in(0x3FD) & 0x20)) { }
+    serial_out(0x3F8, (uint8_t)value);
+}
+
+static void serial_text(const char *value)
+{
+    while (*value) serial_char(*value++);
+}
+
+static void serial_hex(uint32_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    int shift;
+    for (shift = 28; shift >= 0; shift -= 4)
+        serial_char(digits[(value >> shift) & 0xF]);
+}
+
+
 /* Cyberpunk palette (RGB888). */
 #define COLOR_BG       0x0D0221u
 #define COLOR_PANEL    0x160B2Du
@@ -192,21 +236,37 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
 {
     const multiboot_info_t *info;
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC || info_address == 0)
-        return 0;
+        return 1;
 
     info = (const multiboot_info_t *)info_address;
+    serial_text("MBI flags: "); serial_hex(info->flags); serial_text("\r\n");
+    serial_text("FB addr low: "); serial_hex((uint32_t)info->framebuffer_addr);
+    serial_text(" high: "); serial_hex((uint32_t)(info->framebuffer_addr >> 32)); serial_text("\r\n");
+    serial_text("FB pitch: "); serial_hex(info->framebuffer_pitch);
+    serial_text(" width: "); serial_hex(info->framebuffer_width);
+    serial_text(" height: "); serial_hex(info->framebuffer_height); serial_text("\r\n");
+    serial_text("FB bpp: "); serial_hex(info->framebuffer_bpp);
+    serial_text(" type: "); serial_hex(info->framebuffer_type); serial_text("\r\n");
+    serial_text("RGB masks: ");
+    serial_hex(info->color_info[0]); serial_char('/');
+    serial_hex(info->color_info[1]); serial_char(' ');
+    serial_hex(info->color_info[2]); serial_char('/');
+    serial_hex(info->color_info[3]); serial_char(' ');
+    serial_hex(info->color_info[4]); serial_char('/');
+    serial_hex(info->color_info[5]); serial_text("\r\n");
+
     if (!(info->flags & MULTIBOOT_INFO_FRAMEBUFFER))
-        return 0;
+        return 2;
     if (info->framebuffer_type != FRAMEBUFFER_TYPE_RGB ||
         info->framebuffer_bpp != 32)
-        return 0;
+        return 3;
     if (info->framebuffer_width != SCREEN_WIDTH ||
         info->framebuffer_height != SCREEN_HEIGHT ||
         info->framebuffer_pitch < SCREEN_WIDTH * 4u)
-        return 0;
+        return 4;
     /* Paging is not enabled yet, so this 32-bit kernel needs a <=4 GiB address. */
     if ((info->framebuffer_addr >> 32) != 0 || info->framebuffer_addr == 0)
-        return 0;
+        return 5;
 
     fb.memory = (volatile uint8_t *)(uint32_t)info->framebuffer_addr;
     fb.pitch = info->framebuffer_pitch;
@@ -220,8 +280,8 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
     fb.blue_size = info->color_info[5];
 
     if (fb.red_size == 0 || fb.green_size == 0 || fb.blue_size == 0)
-        return 0;
-    return 1;
+        return 6;
+    return 0;
 }
 
 static void draw_desktop(void)
@@ -274,9 +334,22 @@ static void draw_desktop(void)
 
 void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info_addr)
 {
-    if (!framebuffer_init(multiboot_magic, multiboot_info_addr))
-        halt_forever();
+    int error;
+    serial_init();
+    serial_text("\r\nAetherOS kernel entered.\r\n");
+    serial_text("Multiboot magic: "); serial_hex(multiboot_magic);
+    serial_text(" info: "); serial_hex(multiboot_info_addr); serial_text("\r\n");
 
+    error = framebuffer_init(multiboot_magic, multiboot_info_addr);
+    if (error) {
+        serial_text("Framebuffer validation failed at check ");
+        serial_hex((uint32_t)error);
+        serial_text(".\r\n");
+        halt_forever();
+    }
+
+    serial_text("Framebuffer accepted. Drawing desktop...\r\n");
     draw_desktop();
+    serial_text("Desktop drawn. Kernel idle.\r\n");
     halt_forever();
 }
