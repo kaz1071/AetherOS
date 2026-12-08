@@ -222,7 +222,9 @@ static void draw_outline(int x, int y, int width, int height,
     fill_rect(x + width - thickness, y, thickness, height, rgb);
 }
 
-/* Blend a tint over the static wallpaper to create lightweight faux glass. */
+static uint32_t get_pixel(uint32_t x, uint32_t y);
+
+/* Blend a tint over the actual pixels underneath to create lightweight faux glass. */
 static uint32_t blend_rgb(uint32_t background, uint32_t tint, uint8_t alpha)
 {
     uint32_t inverse = 255u - alpha;
@@ -242,15 +244,15 @@ static void glass_rect(int x, int y, int width, int height,
     if (width <= 0 || height <= 0)
         return;
     for (py = y; py < y + height; ++py) {
-        uint32_t base = wallpaper_color(py);
-        if (py >= 120 && (py & 7) == 0)
-            base = 0x1A0B3Bu;
-        for (px = x; px < x + width; ++px)
-            if (px >= 0 && py >= 0)
+        for (px = x; px < x + width; ++px) {
+            if (px >= 0 && py >= 0 &&
+                px < (int)fb.width && py < (int)fb.height) {
+                uint32_t base = get_pixel((uint32_t)px, (uint32_t)py);
                 put_pixel((uint32_t)px, (uint32_t)py,
                           blend_rgb(base, tint, alpha));
-    }
-}
+            }
+        }
+    }}
 
 /* Compact 5x7 uppercase font: A-Z, 0-9, space, dash, colon, period. */
 static const uint8_t font[40][7] = {
@@ -287,24 +289,58 @@ static int glyph_index(char c)
     return 36;
 }
 
+static uint8_t glyph_coverage(int index, int x, int y, int scale)
+{
+    int sx = ((2 * x + 1) * 128) / scale - 128;
+    int sy = ((2 * y + 1) * 128) / scale - 128;
+    int x0 = sx / 256, y0 = sy / 256;
+    int fx, fy, x1, y1;
+    uint32_t a, b, c0, d;
+    if (sx < 0 && (sx % 256)) --x0;
+    if (sy < 0 && (sy % 256)) --y0;
+    fx = sx - x0 * 256;
+    fy = sy - y0 * 256;
+    x1 = x0 + 1;
+    y1 = y0 + 1;
+    a = (x0 >= 0 && x0 < 5 && y0 >= 0 && y0 < 7 &&
+         (font[index][y0] & (1u << (4 - x0)))) ? 255u : 0u;
+    b = (x1 >= 0 && x1 < 5 && y0 >= 0 && y0 < 7 &&
+         (font[index][y0] & (1u << (4 - x1)))) ? 255u : 0u;
+    c0 = (x0 >= 0 && x0 < 5 && y1 >= 0 && y1 < 7 &&
+          (font[index][y1] & (1u << (4 - x0)))) ? 255u : 0u;
+    d = (x1 >= 0 && x1 < 5 && y1 >= 0 && y1 < 7 &&
+         (font[index][y1] & (1u << (4 - x1)))) ? 255u : 0u;
+    return (uint8_t)((a * (256 - fx) * (256 - fy) +
+                      b * fx * (256 - fy) +
+                      c0 * (256 - fx) * fy +
+                      d * fx * fy) / 65536u);
+}
+
 static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
 {
     int origin_x = x;
     while (*text) {
-        char c = *text++;
-        if (c == '\n') {
+        char ch = *text++;
+        if (ch == '\n') {
             y += 9 * scale;
             x = origin_x;
             continue;
         }
         {
-            int index = glyph_index(c);
-            int row, col;
-            for (row = 0; row < 7; ++row)
-                for (col = 0; col < 5; ++col)
-                    if (font[index][row] & (1u << (4 - col)))
-                        fill_rect(x + col * scale, y + row * scale,
-                                  scale, scale, rgb);
+            int index = glyph_index(ch);
+            int px, py;
+            for (py = 0; py < 7 * scale; ++py) {
+                for (px = 0; px < 5 * scale; ++px) {
+                    uint8_t coverage = glyph_coverage(index, px, py, scale);
+                    int dx = x + px, dy = y + py;
+                    if (coverage && dx >= 0 && dy >= 0 &&
+                        dx < (int)fb.width && dy < (int)fb.height) {
+                        uint32_t under = get_pixel((uint32_t)dx, (uint32_t)dy);
+                        put_pixel((uint32_t)dx, (uint32_t)dy,
+                                  blend_rgb(under, rgb, coverage));
+                    }
+                }
+            }
         }
         x += 6 * scale;
     }
@@ -388,12 +424,13 @@ static void draw_window(void)
     draw_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 3, 0x35104Au);
     draw_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 2, 0x00665Fu);
     /* Translucent violet body and brighter frosted-glass title pane. */
-    glass_rect(win_x, win_y, win_w, win_h, 0x32145Fu, 105);
-    /* Thin specular streaks make the panel read as glass, not a flat fill. */
-    fill_rect(win_x + 12, win_y + 66, win_w - 24, 1, 0x765A9Au);
-    fill_rect(win_x + 12, win_y + 68, win_w / 3, 1, 0x4A3970u);
+    glass_rect(win_x, win_y, win_w, win_h, 0xB58CFFu, 34);
+    /* Bright glass reflections across the upper edge and one corner. */
+    fill_rect(win_x + 12, win_y + 64, win_w - 24, 2, 0x9275B8u);
+    fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xC0A5E8u);
+    fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x8063A8u);
     draw_outline(win_x, win_y, win_w, win_h, 2, COLOR_CYAN);
-    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0x713A91u, 115);
+    glass_rect(win_x + 2, win_y + 2, win_w - 4, 54, 0xD7B8FFu, 58);
     fill_rect(win_x + 3, win_y + 3, win_w - 6, 2, 0xA77BC0u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
     draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
@@ -419,7 +456,7 @@ static void draw_desktop(void)
     draw_wallpaper();
 
     /* Top status bar: magenta upper glow and cyan lower edge. */
-    glass_rect(0, 0, SCREEN_WIDTH, 76, 0x35145Au, 115);
+    glass_rect(0, 0, SCREEN_WIDTH, 76, 0xC49BFFu, 48);
     fill_rect(0, 5, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, 0, SCREEN_WIDTH, 2, COLOR_MAGENTA);
     fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
@@ -432,11 +469,11 @@ static void draw_desktop(void)
     draw_window();
 
     /* Bottom taskbar with a simple launcher button and system label. */
-    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0x35145Au, 120);
+    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0xC49BFFu, 52);
     fill_rect(0, TASKBAR_Y + 3, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, 2, COLOR_CYAN);
     fill_rect(0, TASKBAR_Y + 2, SCREEN_WIDTH, 1, 0x00665Fu);
-    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0x78318Du, 125);
+    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0xF0C8FFu, 68);
     fill_rect(20, TASKBAR_Y + 10, 88, 1, 0xB47CCAu);
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
     draw_text(39, TASKBAR_Y + 19, "MENU", COLOR_WHITE, 1);
@@ -520,14 +557,7 @@ static int cursor_saved_x;
 static int cursor_saved_y;
 static int cursor_is_drawn;
 
-static uint32_t get_pixel(uint32_t x, uint32_t y)
-{
-    volatile uint8_t *pixel = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
-    if (fb.bpp == 24)
-        return (uint32_t)pixel[0] | ((uint32_t)pixel[1] << 8) |
-               ((uint32_t)pixel[2] << 16);
-    return *(volatile uint32_t *)pixel;
-}
+
 
 static void restore_mouse_cursor(void)
 {
