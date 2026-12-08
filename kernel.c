@@ -279,8 +279,21 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
     fb.blue_pos = info->color_info[4];
     fb.blue_size = info->color_info[5];
 
-    if (fb.red_size == 0 || fb.green_size == 0 || fb.blue_size == 0)
-        return 6;
+    /*
+     * QEMU's standard VGA VBE mode can report an incomplete red mask
+     * (red size = 0) even though the 32-bit framebuffer is usable.
+     * Fall back to the conventional XRGB8888 channel layout.
+     */
+    if (fb.red_size == 0 || fb.green_size == 0 || fb.blue_size == 0 ||
+        fb.red_size > 8 || fb.green_size > 8 || fb.blue_size > 8 ||
+        fb.red_pos + fb.red_size > 32 ||
+        fb.green_pos + fb.green_size > 32 ||
+        fb.blue_pos + fb.blue_size > 32) {
+        serial_text("Incomplete RGB masks; using XRGB8888 fallback.\\r\\n");
+        fb.red_pos = 16;   fb.red_size = 8;
+        fb.green_pos = 8;  fb.green_size = 8;
+        fb.blue_pos = 0;   fb.blue_size = 8;
+    }
     return 0;
 }
 
