@@ -35,7 +35,7 @@ aetheros.iso: aetheros.elf grub/grub.cfg
 	$(GRUB_MKRESCUE) -o aetheros.iso $(ISO_ROOT)
 
 run: aetheros.iso
-	$(QEMU) -m $(QEMU_RAM) -vga std -cdrom aetheros.iso
+	$(QEMU) -m $(QEMU_RAM) -vga std -serial stdio -monitor none -cdrom aetheros.iso
 
 clean:
 	rm -f boot.o kernel.o aetheros.elf aetheros.iso
