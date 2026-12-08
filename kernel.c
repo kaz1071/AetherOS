@@ -210,12 +210,12 @@ static void print_cpu_info(void)
 }
 static void show_sysinfo(void)
 {
-    /* A sharp, angular lettermark replaces the old cat mascot. */
-    print_color("          /\\          AETHEROS v0.2\n",LIGHT_CYAN);
-    print_color("         /  \\         NEON TERMINAL\n",LIGHT_CYAN);
-    print_color("        / /\\ \\\n",LIGHT_MAGENTA);
-    print_color("       / ____ \\\n",LIGHT_MAGENTA);
-    print_color("      /_/    \\_\\\n\n",LIGHT_GREEN);
+    /* The AETHER angular lettermark. */
+    print_color("      /  \\\n",LIGHT_CYAN);
+    print_color("     / /\\ \\\n",LIGHT_CYAN);
+    print_color("    / /  \\ \\\n",LIGHT_MAGENTA);
+    print_color("   /_/____\\_\\\n",LIGHT_MAGENTA);
+    print_color("   A E T H E R\n\n",LIGHT_GREEN);
     print_color("  OS:      ",LIGHT_MAGENTA); print("AetherOS 0.2\n");
     print_color("  CPU:     ",LIGHT_MAGENTA); print_cpu_info(); print("\n");
     print_color("  RAM:     ",LIGHT_MAGENTA);
