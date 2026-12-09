@@ -916,6 +916,16 @@ static void draw_window(void)
     const int buffer_width = win_w + 16, buffer_height = win_h + 16;
     int spread, x, y;
 
+    /* Preserve the desktop beneath transparent corners and soft shadows. */
+    for (y = 0; y < buffer_height; ++y) {
+        for (x = 0; x < buffer_width; ++x) {
+            window_backbuffer[(uint32_t)y * WINDOW_BUFFER_WIDTH +
+                              (uint32_t)x] =
+                read_framebuffer_rgb((uint32_t)(buffer_x + x),
+                                     (uint32_t)(buffer_y + y));
+        }
+    }
+
     /* Render every layer, including refraction and text, away from the screen. */
     active_render_buffer = window_backbuffer;
     active_render_origin_x = buffer_x;
