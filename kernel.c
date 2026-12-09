@@ -1153,6 +1153,66 @@ static void copy_framebuffer_rows(int old_left, int old_top,
 }
 
 /*
+ * Lightweight live glass refresh for dragging. The full Liquid Glass shader
+ * runs when the window is first painted; this path keeps the backdrop anchored
+ * to the desktop while using fewer calculations per pixel during motion.
+ */
+static void refresh_window_glass_fast(void)
+{
+    int x, y;
+    int left = window_x + 2;
+    int top = window_y + 2;
+    int width = WINDOW_WIDTH - 4;
+    int height = WINDOW_HEIGHT - 4;
+    int span = width > height ? width : height;
+
+    if (span < 1) return;
+
+    for (y = 0; y < height; ++y) {
+        for (x = 0; x < width; ++x) {
+            int edge = x;
+            int bend_x, bend_y, sx, sy;
+            int blur_strength, tint_alpha;
+            uint32_t sharp, blurred, backdrop, surface;
+
+            if (width - 1 - x < edge) edge = width - 1 - x;
+            if (y < edge) edge = y;
+            if (height - 1 - y < edge) edge = height - 1 - y;
+            if (!inside_rounded_rect(left + x, top + y, left, top,
+                                     width, height, 9))
+                continue;
+
+            /* A small, curved lens offset keeps refraction tied to the desktop. */
+            bend_x = ((x * 2 - width) * 5) / span;
+            bend_y = ((y * 2 - height) * 3) / span;
+            sx = left + x + bend_x;
+            sy = top + y + bend_y;
+            if (sx < 0) sx = 0;
+            if (sy < 0) sy = 0;
+            if (sx >= (int)fb.width) sx = (int)fb.width - 1;
+            if (sy >= (int)fb.height) sy = (int)fb.height - 1;
+
+            sharp = wallpaper_pixel_color(sx, sy);
+            blurred = blurred_wallpaper[(uint32_t)sy * BLUR_MAX_WIDTH +
+                                        (uint32_t)sx];
+            blur_strength = edge < 10 ? 12 + (10 - edge) * 3 : 12;
+            if (blur_strength > 42) blur_strength = 42;
+            backdrop = blend_rgb(sharp, blurred, (uint8_t)blur_strength);
+
+            tint_alpha = edge < 8 ? 25 - edge : 15;
+            surface = blend_rgb(backdrop, 0x202D40u, (uint8_t)tint_alpha);
+            if (edge < 2)
+                surface = blend_rgb(surface, 0xB9DFFFu,
+                                    (uint8_t)(12 - edge * 4));
+            put_pixel((uint32_t)(left + x), (uint32_t)(top + y), surface);
+        }
+    }
+
+    /* Restore the fixed foreground after the moving backdrop is resampled. */
+    draw_window_details();
+}
+
+/*
  * Fast drag path: move the already-rendered window pixels in place and
  * repaint only the strips uncovered at the old location. No window redraw
  * or glass blending happens on each mouse packet.
@@ -1178,7 +1238,8 @@ static void redraw_moved_window(int old_x, int old_y)
     else if (dx < 0)
         clear_desktop_rect(new_left + width, old_top, -dx, height);
 
-    /* Keep the existing window pixels intact during drag; only move the cursor. */
+    /* Re-sample the new desktop backdrop without a full-quality window repaint. */
+    refresh_window_glass_fast();
     draw_mouse_cursor();
 }
 
