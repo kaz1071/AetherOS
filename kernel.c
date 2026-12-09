@@ -535,7 +535,7 @@ static uint8_t font_glyph_index(uint8_t ch)
     return 37;
 }
 
-static void font_expand_glyph(uint8_t index, uint8_t glyph[63])
+static int font_expand_glyph(uint8_t index, uint8_t glyph[63])
 {
     uint32_t pos = font_inter_offsets[index];
     uint32_t end = font_inter_offsets[index + 1];
@@ -552,6 +552,7 @@ static void font_expand_glyph(uint8_t index, uint8_t glyph[63])
             ++pixel;
         }
     }
+    return (pixel == (FONT_INTER_CELL_W * FONT_INTER_CELL_H));
 }
 
 static uint8_t font_glyph_pixel(const uint8_t glyph[63], int x, int y)
@@ -599,7 +600,7 @@ static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
         uint8_t glyph[63];
         int px, py;
         if (ch == '\n') { y += glyph_height + scale; x = origin_x; continue; }
-        font_expand_glyph(font_glyph_index(ch), glyph);
+        if (!font_expand_glyph(font_glyph_index(ch), glyph)) { x += advance; continue; }
         for (py = 0; py < glyph_height; ++py) {
             for (px = 0; px < glyph_width; ++px) {
                 int dx = x + px, dy = y + py;
