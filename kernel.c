@@ -7,6 +7,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
 #define MULTIBOOT_INFO_FRAMEBUFFER (1u << 12)
@@ -505,19 +506,23 @@ static void font_inter_init(void)
     if (font_inter_ready) return;
 
     while (font_inter_rle_b64[input] && output < FONT_INTER_RLE_SIZE) {
-        int a = font_base64_value((unsigned char)font_inter_rle_b64[input++]);
-        int b = font_base64_value((unsigned char)font_inter_rle_b64[input++]);
-        int c = font_inter_rle_b64[input] ?
-            font_base64_value((unsigned char)font_inter_rle_b64[input++]) : 0;
-        int d = font_inter_rle_b64[input] ?
-            font_base64_value((unsigned char)font_inter_rle_b64[input++]) : 0;
+        unsigned char ca = (unsigned char)font_inter_rle_b64[input++];
+        unsigned char cb = (unsigned char)font_inter_rle_b64[input++];
+        unsigned char cc = (unsigned char)font_inter_rle_b64[input++];
+        unsigned char cd = (unsigned char)font_inter_rle_b64[input++];
+        int a = font_base64_value(ca);
+        int b = font_base64_value(cb);
+        int c = (cc == '=') ? 0 : font_base64_value(cc);
+        int d = (cd == '=') ? 0 : font_base64_value(cd);
         uint32_t block;
         if (a < 0 || b < 0 || c < 0 || d < 0) break;
         block = ((uint32_t)a << 18) | ((uint32_t)b << 12) |
                 ((uint32_t)c << 6) | (uint32_t)d;
-        if (output < FONT_INTER_RLE_SIZE) font_inter_rle[output++] = (uint8_t)(block >> 16);
-        if (output < FONT_INTER_RLE_SIZE) font_inter_rle[output++] = (uint8_t)(block >> 8);
-        if (output < FONT_INTER_RLE_SIZE) font_inter_rle[output++] = (uint8_t)block;
+        font_inter_rle[output++] = (uint8_t)(block >> 16);
+        if (cc != '=' && output < FONT_INTER_RLE_SIZE)
+            font_inter_rle[output++] = (uint8_t)(block >> 8);
+        if (cd != '=' && output < FONT_INTER_RLE_SIZE)
+            font_inter_rle[output++] = (uint8_t)block;
     }
     font_inter_ready = (output == FONT_INTER_RLE_SIZE);
 }
