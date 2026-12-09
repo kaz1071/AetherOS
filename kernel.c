@@ -930,16 +930,32 @@ static int mouse_init(void)
     return 1;
 }
 
-#define CURSOR_WIDTH 12
-#define CURSOR_HEIGHT 18
+#define CURSOR_WIDTH 26
+#define CURSOR_HEIGHT 34
 
-/* Save-under buffer: moving the pointer never repaints the desktop. */
+/* The mouse coordinates are the arrow tip (the actual click hotspot). */
 static uint32_t cursor_saved[CURSOR_HEIGHT][CURSOR_WIDTH];
 static int cursor_saved_x;
 static int cursor_saved_y;
 static int cursor_is_drawn;
 
+static const uint32_t neon_cursor_shape[CURSOR_HEIGHT] = {
+    0x02000000u, 0x03000000u, 0x03800000u, 0x03C00000u,
+    0x03E00000u, 0x03F00000u, 0x03F80000u, 0x03FC0000u,
+    0x03FE0000u, 0x03FF0000u, 0x03FF8000u, 0x03FFC000u,
+    0x03FFE000u, 0x03FFF000u, 0x03FFF800u, 0x03FFFC00u,
+    0x03FFFE00u, 0x03FFF000u, 0x03FBE000u, 0x03F1C000u,
+    0x03E0E000u, 0x03C07000u, 0x03803800u, 0x03001C00u,
+    0x02000E00u, 0x00000700u, 0x00000380u, 0x000001C0u,
+    0x000000E0u, 0x00000070u, 0x00000030u, 0x00000010u
+};
 
+static int cursor_shape_pixel(int row, int col)
+{
+    if (row < 0 || row >= CURSOR_HEIGHT || col < 0 || col >= 26)
+        return 0;
+    return (neon_cursor_shape[row] & (1u << (25 - col))) != 0;
+}
 
 static void restore_mouse_cursor(void)
 {
@@ -971,17 +987,12 @@ static void restore_mouse_cursor(void)
 
 static void draw_mouse_cursor(void)
 {
-    static const uint16_t shape[CURSOR_HEIGHT] = {
-        0x800, 0xC00, 0xE00, 0xF00, 0xF80, 0xFC0,
-        0xFE0, 0xFF0, 0xFF8, 0xFFC, 0xFE0, 0xCE0,
-        0x860, 0x060, 0x070, 0x030, 0x030, 0x000
-    };
     int row, col;
 
     cursor_saved_x = cursor_x;
     cursor_saved_y = cursor_y;
 
-    /* Capture the pixels that the cursor is about to cover. */
+    /* Save-under keeps cursor movement local: no desktop repaint or flicker. */
     for (row = 0; row < CURSOR_HEIGHT; ++row) {
         for (col = 0; col < CURSOR_WIDTH; ++col) {
             int x = cursor_x + col;
@@ -992,21 +1003,35 @@ static void draw_mouse_cursor(void)
         }
     }
 
-    /* Draw only the 12x18 cursor, leaving every other pixel untouched. */
     for (row = 0; row < CURSOR_HEIGHT; ++row) {
         for (col = 0; col < CURSOR_WIDTH; ++col) {
-            if (shape[row] & (1u << (11 - col))) {
-                int x = cursor_x + col;
-                int y = cursor_y + row;
-                if (x >= 0 && y >= 0 &&
-                    x < (int)fb.width && y < (int)fb.height) {
-                    uint32_t color = 0x05020Du;
-                    if (row > 0 && col > 0 &&
-                        (shape[row] & (1u << (12 - col))))
-                        color = COLOR_CYAN;
-                    put_pixel((uint32_t)x, (uint32_t)y, color);
-                }
+            int x = cursor_x + col;
+            int y = cursor_y + row;
+            int inside = cursor_shape_pixel(row, col);
+            int neighbor = cursor_shape_pixel(row - 1, col) ||
+                           cursor_shape_pixel(row + 1, col) ||
+                           cursor_shape_pixel(row, col - 1) ||
+                           cursor_shape_pixel(row, col + 1);
+            uint32_t color;
+
+            if (inside) {
+                /* Metallic electric-blue face, brighter toward the tip. */
+                if (row < 9)
+                    color = 0xB8F4FFu;
+                else if (row < 19)
+                    color = (col < 10) ? 0x39C9FFu : 0x1676D2u;
+                else
+                    color = (col < 9) ? 0x248DEBu : 0x10509Fu;
+                if (row == 2 || (row < 8 && col == row / 2))
+                    color = 0xF0FCFFu;
+            } else if (neighbor) {
+                color = 0x06152Fu; /* dark metallic outline */
+            } else {
+                continue;
             }
+
+            if (x >= 0 && y >= 0 && x < (int)fb.width && y < (int)fb.height)
+                put_pixel((uint32_t)x, (uint32_t)y, color);
         }
     }
     cursor_is_drawn = 1;
@@ -1042,12 +1067,11 @@ static void copy_framebuffer_rows(int old_left, int old_top,
                                   int new_left, int new_top,
                                   int width, int height, int dx, int dy)
 {
-    int row, byte;
+    int row;
     int bytes_per_pixel = fb.bpp / 8;
     int row_start = (dy > 0) ? height - 1 : 0;
     int row_end = (dy > 0) ? -1 : height;
     int row_step = (dy > 0) ? -1 : 1;
-    int row_bytes = width * bytes_per_pixel;
 
     for (row = row_start; row != row_end; row += row_step) {
         volatile uint8_t *src = fb.memory +
@@ -1057,13 +1081,27 @@ static void copy_framebuffer_rows(int old_left, int old_top,
             (uint32_t)(new_top + row) * fb.pitch +
             (uint32_t)new_left * (uint32_t)bytes_per_pixel;
 
-        /* Reverse each row for rightward moves, just like memmove. */
-        if (dx > 0) {
-            for (byte = row_bytes - 1; byte >= 0; --byte)
-                dst[byte] = src[byte];
+        if (fb.bpp == 32) {
+            int word, words = width;
+            volatile uint32_t *src32 = (volatile uint32_t *)src;
+            volatile uint32_t *dst32 = (volatile uint32_t *)dst;
+            /* Word copies cut the hot drag path's loop work by 4x. */
+            if (dx > 0) {
+                for (word = words - 1; word >= 0; --word)
+                    dst32[word] = src32[word];
+            } else {
+                for (word = 0; word < words; ++word)
+                    dst32[word] = src32[word];
+            }
         } else {
-            for (byte = 0; byte < row_bytes; ++byte)
-                dst[byte] = src[byte];
+            int byte, row_bytes = width * bytes_per_pixel;
+            if (dx > 0) {
+                for (byte = row_bytes - 1; byte >= 0; --byte)
+                    dst[byte] = src[byte];
+            } else {
+                for (byte = 0; byte < row_bytes; ++byte)
+                    dst[byte] = src[byte];
+            }
         }
     }
 }
@@ -1115,8 +1153,8 @@ static void mouse_handle_packet(const uint8_t packet[3])
     cursor_y -= dy;
     if (cursor_x < 0) cursor_x = 0;
     if (cursor_y < 0) cursor_y = 0;
-    if (cursor_x > (int)SCREEN_WIDTH - 13) cursor_x = (int)SCREEN_WIDTH - 13;
-    if (cursor_y > (int)SCREEN_HEIGHT - 19) cursor_y = (int)SCREEN_HEIGHT - 19;
+    if (cursor_x > (int)SCREEN_WIDTH - CURSOR_WIDTH) cursor_x = (int)SCREEN_WIDTH - CURSOR_WIDTH;
+    if (cursor_y > (int)SCREEN_HEIGHT - CURSOR_HEIGHT) cursor_y = (int)SCREEN_HEIGHT - CURSOR_HEIGHT;
 
     left = packet[0] & 0x01u;
     if (left && !dragging_window) {
