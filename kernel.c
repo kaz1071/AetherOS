@@ -1037,14 +1037,35 @@ static void clear_desktop_rect(int x, int y, int width, int height)
                           wallpaper_pixel_color(col, row));
 }
 
-static void write_raw_pixel(uint32_t x, uint32_t y, uint32_t value)
+/* Copy framebuffer bytes directly: drag pixels are already in display format. */
+static void copy_framebuffer_rows(int old_left, int old_top,
+                                  int new_left, int new_top,
+                                  int width, int height, int dx, int dy)
 {
-    volatile uint8_t *p = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
-    p[0] = (uint8_t)value;
-    p[1] = (uint8_t)(value >> 8);
-    p[2] = (uint8_t)(value >> 16);
-    if (fb.bpp == 32)
-        p[3] = (uint8_t)(value >> 24);
+    int row, byte;
+    int bytes_per_pixel = fb.bpp / 8;
+    int row_start = (dy > 0) ? height - 1 : 0;
+    int row_end = (dy > 0) ? -1 : height;
+    int row_step = (dy > 0) ? -1 : 1;
+    int row_bytes = width * bytes_per_pixel;
+
+    for (row = row_start; row != row_end; row += row_step) {
+        volatile uint8_t *src = fb.memory +
+            (uint32_t)(old_top + row) * fb.pitch +
+            (uint32_t)old_left * (uint32_t)bytes_per_pixel;
+        volatile uint8_t *dst = fb.memory +
+            (uint32_t)(new_top + row) * fb.pitch +
+            (uint32_t)new_left * (uint32_t)bytes_per_pixel;
+
+        /* Reverse each row for rightward moves, just like memmove. */
+        if (dx > 0) {
+            for (byte = row_bytes - 1; byte >= 0; --byte)
+                dst[byte] = src[byte];
+        } else {
+            for (byte = 0; byte < row_bytes; ++byte)
+                dst[byte] = src[byte];
+        }
+    }
 }
 
 /*
@@ -1059,24 +1080,11 @@ static void redraw_moved_window(int old_x, int old_y)
     int width = WINDOW_WIDTH + 16, height = WINDOW_HEIGHT + 16;
     int x_start = 0, x_end = width, x_step = 1;
     int y_start = 0, y_end = height, y_step = 1;
-    int row, col;
     int dx = new_left - old_left, dy = new_top - old_top;
 
-    if (dy > 0) { y_start = height - 1; y_end = -1; y_step = -1; }
-    else if (dy == 0 && dx > 0) { x_start = width - 1; x_end = -1; x_step = -1; }
-
-    for (row = y_start; row != y_end; row += y_step) {
-        for (col = x_start; col != x_end; col += x_step) {
-            int sx = old_left + col, sy = old_top + row;
-            int tx = new_left + col, ty = new_top + row;
-            if (sx >= 0 && sy >= 0 && tx >= 0 && ty >= 0 &&
-                sx < (int)fb.width && tx < (int)fb.width &&
-                sy < (int)fb.height && ty < (int)fb.height) {
-                write_raw_pixel((uint32_t)tx, (uint32_t)ty,
-                                read_framebuffer_rgb((uint32_t)sx, (uint32_t)sy));
-            }
-        }
-    }
+    /* Window bounds keep this copy wholly inside the framebuffer. */
+    copy_framebuffer_rows(old_left, old_top, new_left, new_top,
+                          width, height, dx, dy);
 
     if (dy > 0)
         clear_desktop_rect(old_left, old_top, width, dy);
