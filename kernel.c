@@ -123,7 +123,7 @@ static void serial_hex(uint32_t value)
 }
 
 
-/* Cyberpunk palette (RGB888). */
+/* Modern desktop palette (RGB888). */
 #define COLOR_BG       0x0B1220u
 #define COLOR_PANEL    0x151E2Du
 #define COLOR_BAR      0x1B2638u
@@ -296,15 +296,6 @@ static void draw_wallpaper(void)
             put_pixel(x, y, wallpaper_pixel_color((int)x, (int)y));
 }
 
-static void draw_outline(int x, int y, int width, int height,
-                         int thickness, uint32_t rgb)
-{
-    fill_rect(x, y, width, thickness, rgb);
-    fill_rect(x, y + height - thickness, width, thickness, rgb);
-    fill_rect(x, y, thickness, height, rgb);
-    fill_rect(x + width - thickness, y, thickness, height, rgb);
-}
-
 static uint32_t read_framebuffer_rgb(uint32_t x, uint32_t y);
 
 /* Blend a tint over a pre-blurred wallpaper sample. */
@@ -468,11 +459,6 @@ static void glass_rect_rounded(int x, int y, int width, int height,
             }
         }
     }
-}
-static void glass_rect(int x, int y, int width, int height,
-                       uint32_t tint, uint8_t alpha)
-{
-    glass_rect_rounded(x, y, width, height, tint, alpha, 0);
 }
 
 /* Darken the pixels beneath the offset panel silhouette to create a soft shadow. */
