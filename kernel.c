@@ -405,6 +405,13 @@ static void rounded_outline(int x, int y, int width, int height,
     }
 }
 
+/*
+ * Lightweight Liquid Glass surface:
+ * - samples a subtly displaced, pre-blurred backdrop for lens refraction;
+ * - layers a cool translucent body over the backdrop;
+ * - adds a broad specular wash and narrow edge reflections.
+ * All backdrop work is read-only and happens only when a surface is painted.
+ */
 static void glass_rect_rounded(int x, int y, int width, int height,
                                uint32_t tint, uint8_t alpha, int radius)
 {
@@ -416,45 +423,92 @@ static void glass_rect_rounded(int x, int y, int width, int height,
             if (px >= 0 && py >= 0 && px < (int)fb.width &&
                 py < (int)fb.height &&
                 inside_rounded_rect(px, py, x, y, width, height, radius)) {
-                int rel_y = py - y;
-                int rel_x = px - x;
-                /* Sample the stationary desktop backdrop in screen coordinates.
-                 * Never offset from the pane's local coordinates: that makes
-                 * the wallpaper appear attached to, and move with, the window.
-                 */
-                int sample_x = px;
-                int sample_y = py;
-                int falloff = height > 0 ? (rel_y * 14 / height) : 0;
-                int glass_alpha = (int)alpha / 2 + 18 - falloff;
-                uint32_t base;
-                uint32_t surface;
-                int sheen;
+                int rx = px - x;
+                int ry = py - y;
+                int cx2 = rx * 2 - width;
+                int cy2 = ry * 2 - height;
+                int divisor = width > height ? width : height;
+                int bend_x, bend_y, sx, sy;
+                int edge = radius > 0 ? radius : 0;
+                int edge_light = 0;
+                int top_glint;
+                int glass_alpha;
+                uint32_t backdrop, surface;
 
-                /* Clamp the absolute screen-space backdrop sample. */
-                if (sample_x < 0) sample_x = 0;
-                if (sample_y < 0) sample_y = 0;
-                if (sample_x >= (int)fb.width) sample_x = (int)fb.width - 1;
-                if (sample_y >= (int)fb.height) sample_y = (int)fb.height - 1;
-                base = blurred_wallpaper[(uint32_t)sample_y * BLUR_MAX_WIDTH +
-                                         (uint32_t)sample_x];
+                if (divisor < 1) divisor = 1;
 
-                /* Keep the backdrop dominant: lower alpha means more wallpaper shows through. */
-                if (glass_alpha < 24) glass_alpha = 24;
-                if (glass_alpha > 82) glass_alpha = 82;
-                surface = blend_rgb(base, tint, (uint8_t)glass_alpha);
+                /* Gentle lens displacement: the background bends toward pane edges. */
+                bend_x = (cx2 * cy2) / (divisor * 180);
+                bend_y = ((cx2 * cx2) - (cy2 * cy2)) / (divisor * 260);
+                if (bend_x > 3) bend_x = 3;
+                if (bend_x < -3) bend_x = -3;
+                if (bend_y > 2) bend_y = 2;
+                if (bend_y < -2) bend_y = -2;
+                sx = px + bend_x;
+                sy = py + bend_y;
+                if (sx < 0) sx = 0;
+                if (sy < 0) sy = 0;
+                if (sx >= (int)fb.width) sx = (int)fb.width - 1;
+                if (sy >= (int)fb.height) sy = (int)fb.height - 1;
 
-                /* Broad, low-opacity upper reflection gives the pane a glassy light catch. */
-                sheen = 22 - (rel_y * 18 / height);
-                if (rel_y < height / 3 && sheen > 0)
-                    surface = blend_rgb(surface, 0xA8DFFFu, (uint8_t)sheen);
+                backdrop = blurred_wallpaper[(uint32_t)sy * BLUR_MAX_WIDTH +
+                                             (uint32_t)sx];
 
-                /* A restrained violet reflection toward the right edge adds depth. */
-                if (rel_x > width * 3 / 4) {
-                    int edge_sheen = (rel_x - width * 3 / 4) * 18 /
-                                     (width > 0 ? width / 4 + 1 : 1);
-                    if (edge_sheen > 0)
-                        surface = blend_rgb(surface, 0xB58CFFu,
-                                             (uint8_t)edge_sheen);
+                /* Glass stays transparent enough for the backdrop to remain visible. */
+                glass_alpha = (int)alpha / 3 + 13 - (ry * 7 / height);
+                if (glass_alpha < 22) glass_alpha = 22;
+                if (glass_alpha > 76) glass_alpha = 76;
+                surface = blend_rgb(backdrop, tint, (uint8_t)glass_alpha);
+
+                /* Soft cool reflection near the top, fading naturally downward. */
+                top_glint = 25 - (ry * 24 / height);
+                if (top_glint > 0)
+                    surface = blend_rgb(surface, 0xD5F0FFu, (uint8_t)top_glint);
+
+                /* A restrained violet/cyan color split gives the pane optical depth. */
+                if (rx > width * 2 / 3) {
+                    int side = (rx - width * 2 / 3) * 13 /
+                               (width / 3 + 1);
+                    if (side > 0)
+                        surface = blend_rgb(surface, 0xB99AFFu, (uint8_t)side);
+                }
+                if (ry > height * 3 / 4) {
+                    int lower = (ry - height * 3 / 4) * 8 /
+                                (height / 4 + 1);
+                    if (lower > 0)
+                        surface = blend_rgb(surface, 0x668DCEu, (uint8_t)lower);
+                }
+
+                /* Thin, bright rim catches light around rounded glass edges. */
+                if (edge > 0) {
+                    int left = rx;
+                    int right = width - 1 - rx;
+                    int top = ry;
+                    int bottom = height - 1 - ry;
+                    int nearest = left;
+                    if (right < nearest) nearest = right;
+                    if (top < nearest) nearest = top;
+                    if (bottom < nearest) nearest = bottom;
+                    if (nearest < 2)
+                        edge_light = nearest == 0 ? 38 : 17;
+                } else if (ry == 0) {
+                    edge_light = 10;
+                }
+                if (edge_light)
+                    surface = blend_rgb(surface, 0xD9EEFFu,
+                                         (uint8_t)edge_light);
+
+                /* A narrow diagonal specular streak, kept subtle to avoid a plastic look. */
+                {
+                    int streak = rx + ry / 3;
+                    int target = width / 5;
+                    int distance = streak - target;
+                    if (distance < 0) distance = -distance;
+                    if (distance < 3 && ry < height / 2) {
+                        int shine = (3 - distance) * 3;
+                        surface = blend_rgb(surface, 0xE7F5FFu,
+                                             (uint8_t)shine);
+                    }
                 }
                 put_pixel((uint32_t)px, (uint32_t)py, surface);
             }
