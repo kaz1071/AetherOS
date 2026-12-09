@@ -53,3 +53,6 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Generated from wallpaper.png during the build
+wallpaper_image.h
