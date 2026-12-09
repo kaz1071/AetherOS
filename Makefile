@@ -19,7 +19,7 @@ all: aetheros.iso
 boot.o: boot.s
 	$(NASM) -f elf32 boot.s -o boot.o
 
-kernel.o: kernel.c
+kernel.o: kernel.c cursor.h
 	$(CC) $(CFLAGS) kernel.c -o kernel.o
 
 aetheros.elf: boot.o kernel.o linker.ld
