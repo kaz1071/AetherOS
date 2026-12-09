@@ -936,8 +936,8 @@ static int mouse_init(void)
 
 /* The logical mouse position is the sprite's click hotspot. This artwork's
  * visible body begins three pixels right and one pixel below that hotspot. */
-#define CURSOR_HOTSPOT_X 6
-#define CURSOR_HOTSPOT_Y 2
+#define CURSOR_HOTSPOT_X 4
+#define CURSOR_HOTSPOT_Y 1
 
 static uint32_t cursor_saved[CURSOR_HEIGHT][CURSOR_WIDTH];
 static int cursor_saved_x;
