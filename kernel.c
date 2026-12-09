@@ -231,57 +231,32 @@ static uint32_t wallpaper_color(int y)
 {
     uint32_t span = fb.height > 1u ? fb.height - 1u : 1u;
     uint32_t t = (uint32_t)(y < 0 ? 0 : y) * 255u / span;
-    /* A deliberately visible deep-indigo to vivid-purple gradient. */
-    uint8_t r = (uint8_t)(14u + (48u * t) / 255u);
-    uint8_t g = (uint8_t)(7u + (20u * t) / 255u);
-    uint8_t b = (uint8_t)(43u + (92u * t) / 255u);
+    /* Restrained midnight-blue base gradient, not a saturated game palette. */
+    uint8_t r = (uint8_t)(9u + (8u * t) / 255u);
+    uint8_t g = (uint8_t)(13u + (12u * t) / 255u);
+    uint8_t b = (uint8_t)(27u + (24u * t) / 255u);
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
 }
 
 static uint32_t wallpaper_pixel_color(int x, int y)
 {
     uint32_t color = wallpaper_color(y);
-    int cx = (int)fb.width / 2;
-    int cy = (int)fb.height / 2;
-    int dx = x - cx;
-    int dy = y - cy;
-    int glow_a = 0, glow_b = 0;
-    int diagonal = (x + y / 2) % 173;
-
-    /* Broad color fields give the frosted surface something visible to refract. */
-    {
-        int d2 = (dx * dx) / 3 + (dy * dy) / 2;
-        if (d2 < 150000) glow_a = (150000 - d2) / 1800;
-    }
-    {
-        int ax = x - (int)fb.width * 3 / 4;
-        int ay = y - (int)fb.height * 2 / 3;
-        int d2 = (ax * ax) / 2 + ay * ay;
-        if (d2 < 100000) glow_b = (100000 - d2) / 1500;
-    }
-    if (glow_a > 42) glow_a = 42;
-    if (glow_b > 48) glow_b = 48;
-    {
-        int red = (int)((color >> 16) & 255u) + glow_a + glow_b / 2;
-        int green = (int)((color >> 8) & 255u) + glow_a / 3 + glow_b / 5;
-        int blue = (int)(color & 255u) + glow_a + glow_b;
-        if (red > 255) red = 255;
-        if (green > 255) green = 255;
-        if (blue > 255) blue = 255;
-        color = ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
-    }
-    if (diagonal < 3 && x > (int)fb.width / 5) {
-        uint32_t red = ((color >> 16) & 255u) * 183u / 255u + 26u;
-        uint32_t green = ((color >> 8) & 255u) * 183u / 255u + 18u;
-        uint32_t blue = (color & 255u) * 183u / 255u + 72u;
-        if (red > 255u) red = 255u;
-        if (green > 255u) green = 255u;
-        if (blue > 255u) blue = 255u;
-        color = (red << 16) | (green << 8) | blue;
-    }
-    if (y > 120 && (y & 7) == 0)
-        color = (color & 0xFEFEFEu) >> 1 | 0x100820u;
-    return color;
+    int cx = (int)fb.width * 2 / 3;
+    int cy = (int)fb.height / 3;
+    int dx = x - cx, dy = y - cy;
+    int ax = x - (int)fb.width / 5;
+    int ay = y - (int)fb.height * 4 / 5;
+    int d1 = (dx * dx) / 2 + (dy * dy);
+    int d2 = (ax * ax) / 3 + (ay * ay);
+    int blue_glow = d1 < 260000 ? (260000 - d1) / 6500 : 0;
+    int violet_glow = d2 < 150000 ? (150000 - d2) / 5000 : 0;
+    int red = (int)((color >> 16) & 255u) + violet_glow / 2 + blue_glow / 5;
+    int green = (int)((color >> 8) & 255u) + blue_glow / 3;
+    int blue = (int)(color & 255u) + blue_glow + violet_glow;
+    if (red > 255) red = 255;
+    if (green > 255) green = 255;
+    if (blue > 255) blue = 255;
+    return ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
 }
 
 /* Precompute a wider 5x5 frosted backdrop once; pointer movement never blurs. */
@@ -704,37 +679,36 @@ static void draw_window(void)
 }
 static void draw_desktop(void)
 {
-    /* Static purple-to-indigo wallpaper; no animation or periodic redraws. */
+    int dock_width = 360;
+    int dock_x = ((int)fb.width - dock_width) / 2;
+    int dock_y = TASKBAR_Y + 3;
+
     draw_wallpaper();
 
-    /* Top status bar: magenta upper glow and cyan lower edge. */
-    glass_rect(0, 0, SCREEN_WIDTH, 76, 0xC49BFFu, 82);
-    fill_rect(0, 5, SCREEN_WIDTH, 1, 0x75458Du);
-    fill_rect(0, 0, SCREEN_WIDTH, 2, COLOR_MAGENTA);
-    fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
-    fill_rect(0, 70, SCREEN_WIDTH, 2, 0x007B70u);
-    fill_rect(0, 73, SCREEN_WIDTH, 3, COLOR_CYAN);
-    draw_text(30, 18, "AETHEROS", COLOR_CYAN, 4);
-    draw_text((int)fb.width - 225, 25, "VBE FRAMEBUFFER", COLOR_WHITE, 3);
+    /* Quiet floating top panel: dark glass, hairline border, restrained type. */
+    glass_rect_rounded(0, 0, SCREEN_WIDTH, 48, 0x101827u, 170, 0);
+    fill_rect(0, 47, SCREEN_WIDTH, 1, 0x35445Au);
+    draw_text(28, 14, "AETHEROS", 0xE7EDF8u, 3);
+    draw_text(174, 17, "DESKTOP", 0x8493AAu, 2);
+    draw_text((int)fb.width - 174, 17, "SYSTEM READY", 0x9AAAC0u, 2);
 
-    /* Draw the window independently for efficient dragging. */
     draw_window();
 
-    /* Bottom taskbar with a simple launcher button and system label. */
-    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0xC49BFFu, 88);
-    fill_rect(0, TASKBAR_Y + 3, SCREEN_WIDTH, 1, 0x75458Du);
-    fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, 2, COLOR_CYAN);
-    fill_rect(0, TASKBAR_Y + 2, SCREEN_WIDTH, 1, 0x00665Fu);
-    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0xF0C8FFu, 105);
-    fill_rect(20, TASKBAR_Y + 10, 88, 1, 0xB47CCAu);
-    draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
-    draw_text(39, TASKBAR_Y + 15, "MENU", COLOR_WHITE, 2);
-    draw_text(132, TASKBAR_Y + 15, "AETHEROS PIXEL DESKTOP", COLOR_CYAN, 2);
-    draw_text((int)fb.width - 126, TASKBAR_Y + 15,
-              mouse_available ? "MOUSE READY" : "NO MOUSE",
-              COLOR_MUTED, 2);
-}
+    /* A compact centered dock instead of a full-width arcade-style taskbar. */
+    glass_rect_rounded(dock_x, dock_y, dock_width, 42, 0x111A2Bu, 190, 13);
+    rounded_outline(dock_x, dock_y, dock_width, 42, 13, 1, 0x46536Au);
+    rounded_fill_rect(dock_x + 8, dock_y + 6, 78, 30, 8, 0x26364Cu);
+    draw_text(dock_x + 23, dock_y + 14, "MENU", 0xE7EDF8u, 2);
+    fill_rect(dock_x + 98, dock_y + 10, 1, 22, 0x536078);
 
+    /* Simple, understated app indicators and active-workspace marker. */
+    rounded_fill_rect(dock_x + 116, dock_y + 11, 20, 20, 5, 0x547DA8u);
+    rounded_fill_rect(dock_x + 150, dock_y + 11, 20, 20, 5, 0x7C6BA8u);
+    rounded_fill_rect(dock_x + 184, dock_y + 11, 20, 20, 5, 0x4E8F91u);
+    rounded_fill_rect(dock_x + 218, dock_y + 11, 20, 20, 5, 0xA17C69u);
+    fill_rect(dock_x + 124, dock_y + 34, 4, 2, 0xB9D8F4u);
+    draw_text(dock_x + 258, dock_y + 14, "01", 0xAAB8CCu, 2);
+}
 
 /* Minimal polling PS/2 mouse driver (three-byte standard packets). */
 static int ps2_wait_input_clear(void)
@@ -970,7 +944,6 @@ static void mouse_handle_packet(const uint8_t packet[3])
     int old_y = cursor_y;
     int old_window_x = window_x;
     int old_window_y = window_y;
-    int was_dragging = dragging_window;
 
     if (packet[0] & 0xC0u)
         return;                    /* Ignore overflowed movement packets. */
@@ -1010,17 +983,6 @@ static void mouse_handle_packet(const uint8_t packet[3])
     if (window_x != old_window_x || window_y != old_window_y) {
         restore_mouse_cursor();
         redraw_moved_window(old_window_x, old_window_y);
-    } else if (was_dragging && !left) {
-        /*
-         * The fast drag preview is now in its final position. Rebuild the
-         * glass once on release so it samples the stationary wallpaper at
-         * the correct screen coordinates.
-         */
-        restore_mouse_cursor();
-        clear_desktop_rect(window_x - 8, window_y - 8,
-                           WINDOW_WIDTH + 16, WINDOW_HEIGHT + 16);
-        draw_window();
-        draw_mouse_cursor();
     } else if (cursor_x != old_x || cursor_y != old_y) {
         restore_mouse_cursor();
         draw_mouse_cursor();
