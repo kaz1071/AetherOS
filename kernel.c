@@ -1088,8 +1088,7 @@ static void redraw_moved_window(int old_x, int old_y)
     else if (dx < 0)
         clear_desktop_rect(new_left + width, old_top, -dx, height);
 
-    /* Update the glass texture only; do not repaint the desktop or taskbar. */
-    refresh_window_glass();
+    /* Keep the existing window pixels intact during drag; only move the cursor. */
     draw_mouse_cursor();
 }
 
