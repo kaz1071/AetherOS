@@ -443,24 +443,53 @@ static void glass_rect_rounded(int x, int y, int width, int height,
 {
     int px, py;
     if (width <= 0 || height <= 0) return;
+
     for (py = y; py < y + height; ++py) {
         for (px = x; px < x + width; ++px) {
             if (px >= 0 && py >= 0 && px < (int)fb.width &&
                 py < (int)fb.height &&
                 inside_rounded_rect(px, py, x, y, width, height, radius)) {
-                uint32_t base = blurred_wallpaper[(uint32_t)py * BLUR_MAX_WIDTH +
-                                                  (uint32_t)px];
-                int rel = py - y;
-                int falloff = height > 0 ? (rel * 12 / height) : 0;
-                int glass_alpha = (int)alpha - falloff;
-                if (glass_alpha < 0) glass_alpha = 0;
-                put_pixel((uint32_t)px, (uint32_t)py,
-                          blend_rgb(base, tint, (uint8_t)glass_alpha));
+                int rel_y = py - y;
+                int rel_x = px - x;
+                int sample_x = px + (rel_y < height / 2 ? 3 : -3);
+                int sample_y = py + (rel_x < width / 2 ? -1 : 1);
+                int falloff = height > 0 ? (rel_y * 14 / height) : 0;
+                int glass_alpha = (int)alpha / 2 + 18 - falloff;
+                uint32_t base;
+                uint32_t surface;
+                int sheen;
+
+                /* A tiny offset through the pre-blurred backdrop simulates refraction. */
+                if (sample_x < 0) sample_x = 0;
+                if (sample_y < 0) sample_y = 0;
+                if (sample_x >= (int)fb.width) sample_x = (int)fb.width - 1;
+                if (sample_y >= (int)fb.height) sample_y = (int)fb.height - 1;
+                base = blurred_wallpaper[(uint32_t)sample_y * BLUR_MAX_WIDTH +
+                                         (uint32_t)sample_x];
+
+                /* Keep the backdrop dominant: lower alpha means more wallpaper shows through. */
+                if (glass_alpha < 24) glass_alpha = 24;
+                if (glass_alpha > 82) glass_alpha = 82;
+                surface = blend_rgb(base, tint, (uint8_t)glass_alpha);
+
+                /* Broad, low-opacity upper reflection gives the pane a glassy light catch. */
+                sheen = 22 - (rel_y * 18 / height);
+                if (rel_y < height / 3 && sheen > 0)
+                    surface = blend_rgb(surface, 0xA8DFFFu, (uint8_t)sheen);
+
+                /* A restrained violet reflection toward the right edge adds depth. */
+                if (rel_x > width * 3 / 4) {
+                    int edge_sheen = (rel_x - width * 3 / 4) * 18 /
+                                     (width > 0 ? width / 4 + 1 : 1);
+                    if (edge_sheen > 0)
+                        surface = blend_rgb(surface, 0xB58CFFu,
+                                             (uint8_t)edge_sheen);
+                }
+                put_pixel((uint32_t)px, (uint32_t)py, surface);
             }
         }
     }
 }
-
 static void glass_rect(int x, int y, int width, int height,
                        uint32_t tint, uint8_t alpha)
 {
