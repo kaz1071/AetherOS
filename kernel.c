@@ -998,10 +998,18 @@ static void draw_mouse_cursor(void)
             int y = sprite_y + row;
             uint32_t color = cursor_sprite[row][col];
             uint8_t alpha = (uint8_t)(color >> 24);
-            if (alpha != 0 && x >= 0 && y >= 0 &&
+            if (alpha <= 112u) continue;
+
+            /*
+             * Keep only the narrow antialiased contour. The source sprite
+             * contains a faint outer fringe; compress its alpha range so
+             * the edge stays crisp instead of looking airbrushed.
+             */
+            alpha = (uint8_t)(((uint32_t)(alpha - 112u) * 255u) / 143u);
+            if (x >= 0 && y >= 0 &&
                 x < (int)fb.width && y < (int)fb.height) {
                 uint32_t rgb = color & 0x00FFFFFFu;
-                if (alpha == 255)
+                if (alpha == 255u)
                     put_pixel((uint32_t)x, (uint32_t)y, rgb);
                 else {
                     uint32_t background = read_framebuffer_rgb((uint32_t)x, (uint32_t)y);
