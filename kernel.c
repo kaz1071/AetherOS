@@ -540,15 +540,19 @@ static void font_expand_glyph(uint8_t index, uint8_t glyph[63])
 {
     uint16_t pos = font_inter_offsets[index];
     uint16_t end = font_inter_offsets[index + 1];
-    uint32_t out = 0;
-    while (pos < end && out < 63u) {
+    uint32_t pixel = 0;
+    uint32_t i;
+    for (i = 0; i < 63u; ++i) glyph[i] = 0;
+    while (pos < end && pixel < (FONT_INTER_CELL_W * FONT_INTER_CELL_H)) {
         uint8_t run = font_inter_rle[pos++];
-        uint8_t packed = (uint8_t)(((run >> 6) << 6) | ((run >> 6) << 4) |
-                                   ((run >> 6) << 2) | (run >> 6));
+        uint8_t coverage = (uint8_t)(run >> 6);
         uint32_t count = (uint32_t)(run & 63u) + 1u;
-        while (count-- && out < 63u) glyph[out++] = packed;
+        while (count-- && pixel < (FONT_INTER_CELL_W * FONT_INTER_CELL_H)) {
+            uint32_t shift = 6u - ((pixel & 3u) * 2u);
+            glyph[pixel >> 2] |= (uint8_t)(coverage << shift);
+            ++pixel;
+        }
     }
-    while (out < 63u) glyph[out++] = 0;
 }
 
 static uint8_t font_glyph_pixel(const uint8_t glyph[63], int x, int y)
