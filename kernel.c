@@ -65,8 +65,8 @@ static framebuffer_t fb;
 #define BLUR_MAX_HEIGHT 800u
 static uint32_t blurred_wallpaper[BLUR_MAX_WIDTH * BLUR_MAX_HEIGHT];
 
-#define WINDOW_WIDTH ((int)(fb.width > 800u ? 720u : fb.width - 80u))
-#define WINDOW_HEIGHT ((int)(fb.height > 600u ? 430u : fb.height - 180u))
+#define WINDOW_WIDTH ((int)(fb.width > 1200u ? 840u : (fb.width > 800u ? 720u : fb.width - 80u)))
+#define WINDOW_HEIGHT ((int)(fb.height > 760u ? 500u : (fb.height > 600u ? 430u : fb.height - 180u)))
 #define TASKBAR_HEIGHT 48
 #define TASKBAR_Y ((int)SCREEN_HEIGHT - TASKBAR_HEIGHT)
 
@@ -637,11 +637,11 @@ static void draw_window_details(void)
     fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xB6CBE4u);
     fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x617B98u);
 
-    draw_hline(win_x + 12, win_y + 2, win_w - 24, 0x6EE7F5u);
+    draw_hline(win_x + 12, win_y + 2, win_w - 24, 0x82B7F0u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
     draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x40536Bu);
 
-    draw_text(win_x + 28, win_y + 16, "AETHEROS DESKTOP", COLOR_WHITE, 3);
+    draw_text(win_x + 28, win_y + 10, "AETHEROS DESKTOP", COLOR_WHITE, 4);
     draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 3);
     draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 3);
     draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 3);
@@ -676,7 +676,7 @@ static void draw_window(void)
 
     rounded_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 18, 3, 0x24364Au);
     rounded_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 14, 2, 0x405A75u);
-    rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x2A2440u);
+    rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x202D40u);
     rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x1A2638u);
     refresh_window_glass();
 }
@@ -691,8 +691,8 @@ static void draw_desktop(void)
     /* Quiet floating top panel: dark glass, hairline border, restrained type. */
     glass_rect_rounded(0, 0, SCREEN_WIDTH, 48, 0x101827u, 170, 0);
     fill_rect(0, 47, SCREEN_WIDTH, 1, 0x35445Au);
-    draw_text(28, 14, "AETHEROS", 0xE7EDF8u, 3);
-    draw_text(174, 17, "DESKTOP", 0x8493AAu, 2);
+    draw_text(28, 8, "AETHEROS", 0xEAF0FAu, 4);
+    draw_text(204, 14, "DESKTOP", 0x9AA9BCu, 2);
     draw_text((int)fb.width - 174, 17, "SYSTEM READY", 0x9AAAC0u, 2);
 
     draw_window();
