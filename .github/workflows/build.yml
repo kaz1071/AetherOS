@@ -19,7 +19,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib nasm grub-pc-bin xorriso mtools make
+          sudo apt-get install -y gcc-multilib nasm grub-pc-bin xorriso mtools make python3-pil
 
       - name: Build bootable ISO
         run: |
