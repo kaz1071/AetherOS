@@ -903,22 +903,57 @@ static void clear_desktop_rect(int x, int y, int width, int height)
                           wallpaper_pixel_color(col, row));
 }
 
+static void write_raw_pixel(uint32_t x, uint32_t y, uint32_t value)
+{
+    volatile uint8_t *p = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+    p[2] = (uint8_t)(value >> 16);
+    if (fb.bpp == 32)
+        p[3] = (uint8_t)(value >> 24);
+}
+
+/*
+ * Fast drag path: move the already-rendered window pixels in place and
+ * repaint only the strips uncovered at the old location. No window redraw
+ * or glass blending happens on each mouse packet.
+ */
 static void redraw_moved_window(int old_x, int old_y)
 {
-    int old_left = old_x - 8;
-    int old_top = old_y - 8;
-    int width = WINDOW_WIDTH + 16;
-    int height = WINDOW_HEIGHT + 16;
+    int old_left = old_x - 8, old_top = old_y - 8;
+    int new_left = window_x - 8, new_top = window_y - 8;
+    int width = WINDOW_WIDTH + 16, height = WINDOW_HEIGHT + 16;
+    int x_start = 0, x_end = width, x_step = 1;
+    int y_start = 0, y_end = height, y_step = 1;
+    int row, col;
+    int dx = new_left - old_left, dy = new_top - old_top;
 
-    /*
-     * Do not translate the old framebuffer pixels: that carries the old
-     * wallpaper sample along with the glass pane. Restore the old footprint
-     * from the fixed desktop background, then render the pane at its new
-     * screen position so each glass pixel samples the stationary backdrop.
-     * This repaints only the window footprint, never the whole desktop.
-     */
-    clear_desktop_rect(old_left, old_top, width, height);
-    draw_window();
+    if (dy > 0) { y_start = height - 1; y_end = -1; y_step = -1; }
+    else if (dy == 0 && dx > 0) { x_start = width - 1; x_end = -1; x_step = -1; }
+
+    for (row = y_start; row != y_end; row += y_step) {
+        for (col = x_start; col != x_end; col += x_step) {
+            int sx = old_left + col, sy = old_top + row;
+            int tx = new_left + col, ty = new_top + row;
+            if (sx >= 0 && sy >= 0 && tx >= 0 && ty >= 0 &&
+                sx < (int)fb.width && tx < (int)fb.width &&
+                sy < (int)fb.height && ty < (int)fb.height) {
+                write_raw_pixel((uint32_t)tx, (uint32_t)ty,
+                                read_framebuffer_rgb((uint32_t)sx, (uint32_t)sy));
+            }
+        }
+    }
+
+    if (dy > 0)
+        clear_desktop_rect(old_left, old_top, width, dy);
+    else if (dy < 0)
+        clear_desktop_rect(old_left, new_top + height, width, -dy);
+
+    if (dx > 0)
+        clear_desktop_rect(old_left, old_top, dx, height);
+    else if (dx < 0)
+        clear_desktop_rect(new_left + width, old_top, -dx, height);
+
     draw_mouse_cursor();
 }
 
@@ -929,6 +964,7 @@ static void mouse_handle_packet(const uint8_t packet[3])
     int old_y = cursor_y;
     int old_window_x = window_x;
     int old_window_y = window_y;
+    int was_dragging = dragging_window;
 
     if (packet[0] & 0xC0u)
         return;                    /* Ignore overflowed movement packets. */
@@ -966,11 +1002,20 @@ static void mouse_handle_packet(const uint8_t packet[3])
     }
 
     if (window_x != old_window_x || window_y != old_window_y) {
-        /* Restore and repaint only the old/new window area, not the whole screen. */
         restore_mouse_cursor();
         redraw_moved_window(old_window_x, old_window_y);
+    } else if (was_dragging && !left) {
+        /*
+         * The fast drag preview is now in its final position. Rebuild the
+         * glass once on release so it samples the stationary wallpaper at
+         * the correct screen coordinates.
+         */
+        restore_mouse_cursor();
+        clear_desktop_rect(window_x - 8, window_y - 8,
+                           WINDOW_WIDTH + 16, WINDOW_HEIGHT + 16);
+        draw_window();
+        draw_mouse_cursor();
     } else if (cursor_x != old_x || cursor_y != old_y) {
-        /* Ordinary pointer movement updates only the cursor's small footprint. */
         restore_mouse_cursor();
         draw_mouse_cursor();
     }
