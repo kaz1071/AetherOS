@@ -66,6 +66,7 @@ static framebuffer_t fb;
 /* A bounded RGB backing store keeps the frosted-glass blur precomputed. */
 #define BLUR_MAX_WIDTH  1280u
 #define BLUR_MAX_HEIGHT 800u
+static uint16_t wallpaper_pixels[BLUR_MAX_WIDTH * BLUR_MAX_HEIGHT];
 static uint32_t blurred_wallpaper[BLUR_MAX_WIDTH * BLUR_MAX_HEIGHT];
 
 #define WINDOW_WIDTH ((int)(fb.width > 1200u ? 840u : (fb.width > 800u ? 720u : fb.width - 80u)))
@@ -243,7 +244,7 @@ static uint32_t wallpaper_color(int y)
 }
 #endif
 
-static uint32_t wallpaper_pixel_color(int x, int y)
+static uint32_t generate_wallpaper_pixel_color(int x, int y)
 {
 #if WALLPAPER_IMAGE_WIDTH > 0
     uint32_t source_x, source_y;
@@ -294,10 +295,33 @@ static uint32_t wallpaper_pixel_color(int x, int y)
 #endif
 }
 
+/* Expand the pre-scaled RGB565 wallpaper sample into the renderer's RGB888 format. */
+static uint32_t wallpaper_pixel_color(int x, int y)
+{
+    uint16_t pixel = wallpaper_pixels[(uint32_t)y * BLUR_MAX_WIDTH + (uint32_t)x];
+    uint32_t red = ((pixel >> 11) & 31u) * 255u / 31u;
+    uint32_t green = ((pixel >> 5) & 63u) * 255u / 63u;
+    uint32_t blue = (pixel & 31u) * 255u / 31u;
+    return (red << 16) | (green << 8) | blue;
+}
+
 /* Precompute a wider 5x5 frosted backdrop once; pointer movement never blurs. */
 static void build_blurred_wallpaper(void)
 {
     uint32_t x, y;
+
+    /* Resolve/crop the wallpaper once so blur and glass sampling stay cheap. */
+    for (y = 0; y < fb.height; ++y) {
+        for (x = 0; x < fb.width; ++x) {
+            uint32_t color = generate_wallpaper_pixel_color((int)x, (int)y);
+            uint16_t red = (uint16_t)((color >> 19) & 31u);
+            uint16_t green = (uint16_t)((color >> 10) & 63u);
+            uint16_t blue = (uint16_t)((color >> 3) & 31u);
+            wallpaper_pixels[y * BLUR_MAX_WIDTH + x] =
+                (uint16_t)((red << 11) | (green << 5) | blue);
+        }
+    }
+
     for (y = 0; y < fb.height; ++y) {
         for (x = 0; x < fb.width; ++x) {
             uint32_t sum_r = 0, sum_g = 0, sum_b = 0;
