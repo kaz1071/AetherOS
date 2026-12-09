@@ -464,9 +464,20 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                 backdrop = blurred_wallpaper[(uint32_t)sy * BLUR_MAX_WIDTH +
                                              (uint32_t)sx];
 
-                glass_alpha = (int)alpha / 3 + 12 - (ry * 6 / height);
-                if (glass_alpha < 20) glass_alpha = 20;
-                if (glass_alpha > 78) glass_alpha = 78;
+                /* Clearer through the center; denser at the optical edge. */
+                {
+                    int edge_distance = rx;
+                    int edge_gain;
+                    if (width - 1 - rx < edge_distance)
+                        edge_distance = width - 1 - rx;
+                    if (ry < edge_distance) edge_distance = ry;
+                    if (height - 1 - ry < edge_distance)
+                        edge_distance = height - 1 - ry;
+                    edge_gain = edge_distance < 9 ? (9 - edge_distance) * 3 : 0;
+                    glass_alpha = (int)alpha / 4 + 8 - (ry * 3 / height) + edge_gain;
+                }
+                if (glass_alpha < 14) glass_alpha = 14;
+                if (glass_alpha > 72) glass_alpha = 72;
                 surface = blend_rgb(backdrop, tint, (uint8_t)glass_alpha);
 
                 /* Large, soft reflection from an imaginary overhead light source. */
@@ -512,6 +523,20 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                     if (rx < width * 2 / 3 && distance < 2) {
                         int shine = (2 - distance) * 5;
                         surface = blend_rgb(surface, 0xF0F8FFu,
+                                             (uint8_t)shine);
+                    }
+                }
+
+                /* Broad, low-contrast reflection band gives the pane a second light layer. */
+                {
+                    int band = rx + ry / 2;
+                    int target = width * 2 / 3;
+                    int distance = band - target;
+                    if (distance < 0) distance = -distance;
+                    if (distance < 10) {
+                        int shine = (10 - distance) * 2;
+                        if (shine > 18) shine = 18;
+                        surface = blend_rgb(surface, 0xC9E8FFu,
                                              (uint8_t)shine);
                     }
                 }
