@@ -13,8 +13,8 @@ if len(sys.argv) != 3:
 
 font_path, output_path = sys.argv[1], Path(sys.argv[2])
 glyphs = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ?"
-cell_w, cell_h = 14, 18
-font = ImageFont.truetype(font_path, 15)
+cell_w, cell_h = 28, 36
+font = ImageFont.truetype(font_path, 30)
 
 # Google Fonts' Inter variable font exposes Optical Size and Weight axes.
 if hasattr(font, "get_variation_axes"):
