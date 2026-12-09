@@ -230,6 +230,7 @@ static void draw_hline(int x, int y, int width, uint32_t rgb)
 }
 
 /* A static, scanline-rendered wallpaper: colorful at boot, nearly free at runtime. */
+#if WALLPAPER_IMAGE_WIDTH == 0u
 static uint32_t wallpaper_color(int y)
 {
     uint32_t span = fb.height > 1u ? fb.height - 1u : 1u;
@@ -240,6 +241,7 @@ static uint32_t wallpaper_color(int y)
     uint8_t b = (uint8_t)(27u + (24u * t) / 255u);
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
 }
+#endif
 
 static uint32_t wallpaper_pixel_color(int x, int y)
 {
@@ -251,11 +253,13 @@ static uint32_t wallpaper_pixel_color(int x, int y)
     if ((uint64_t)WALLPAPER_IMAGE_WIDTH * fb.height >
         (uint64_t)WALLPAPER_IMAGE_HEIGHT * fb.width) {
         crop_width = (uint32_t)WALLPAPER_IMAGE_HEIGHT * fb.width / fb.height;
+        if (crop_width == 0) crop_width = 1;
         source_x = ((uint32_t)x * crop_width / fb.width) +
                    (WALLPAPER_IMAGE_WIDTH - crop_width) / 2u;
         source_y = (uint32_t)y * WALLPAPER_IMAGE_HEIGHT / fb.height;
     } else {
         crop_height = (uint32_t)WALLPAPER_IMAGE_WIDTH * fb.height / fb.width;
+        if (crop_height == 0) crop_height = 1;
         source_x = (uint32_t)x * WALLPAPER_IMAGE_WIDTH / fb.width;
         source_y = ((uint32_t)y * crop_height / fb.height) +
                    (WALLPAPER_IMAGE_HEIGHT - crop_height) / 2u;
