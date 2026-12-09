@@ -499,6 +499,28 @@ static void darken_rounded_rect(int x, int y, int width, int height,
  */
 #include "font8x16_basic.h"
 
+static uint8_t glyph_coverage(uint8_t ch, int x_fp, int y_fp)
+{
+    int x0 = x_fp >> 8, y0 = y_fp >> 8;
+    int fx = x_fp & 255, fy = y_fp & 255;
+    int x1 = x0 + 1, y1 = y0 + 1;
+    int a, b, c, d, top, bottom;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > 7) x1 = 7;
+    if (y1 > 15) y1 = 15;
+    if (x0 > 7) x0 = 7;
+    if (y0 > 15) y0 = 15;
+    a = (font8x16_basic[ch][y0] & (0x80u >> x0)) ? 255 : 0;
+    b = (font8x16_basic[ch][y0] & (0x80u >> x1)) ? 255 : 0;
+    c = (font8x16_basic[ch][y1] & (0x80u >> x0)) ? 255 : 0;
+    d = (font8x16_basic[ch][y1] & (0x80u >> x1)) ? 255 : 0;
+    top = (a * (256 - fx) + b * fx) >> 8;
+    bottom = (c * (256 - fx) + d * fx) >> 8;
+    return (uint8_t)((top * (256 - fy) + bottom * fy) >> 8);
+}
+
+/* Bilinear glyph coverage smooths the bitmap outline at display resolution. */
 static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
 {
     int origin_x = x;
@@ -506,45 +528,26 @@ static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
     if (scale < 2) scale = 2;
     glyph_width = 4 * scale;
     glyph_height = 8 * scale;
-    advance = glyph_width + 2;
-
+    advance = glyph_width + 3;
     while (*text) {
         uint8_t ch = (uint8_t)*text++;
         int px, py;
-        if (ch == '\n') {
-            y += glyph_height + 3;
-            x = origin_x;
-            continue;
-        }
+        if (ch == '\n') { y += glyph_height + 4; x = origin_x; continue; }
         if (ch >= 128u) ch = '?';
-
         for (py = 0; py < glyph_height; ++py) {
             for (px = 0; px < glyph_width; ++px) {
-                int sx, sy, covered = 0;
+                int dx = x + px, dy = y + py;
+                int source_x_fp, source_y_fp;
                 uint8_t alpha;
-                for (sy = 0; sy < 4; ++sy) {
-                    for (sx = 0; sx < 4; ++sx) {
-                        int source_x = ((px * 4 + sx) * 8) / (glyph_width * 4);
-                        int source_y = ((py * 4 + sy) * 16) / (glyph_height * 4);
-                        uint8_t row = font8x16_basic[ch][source_y];
-                        covered += (row & (0x80u >> source_x)) != 0;
-                    }
-                }
-                if (!covered) continue;
-                alpha = (uint8_t)((covered * 255) / 16);
-                {
-                    int dx = x + px, dy = y + py;
-                    if (dx >= 0 && dy >= 0 &&
-                        dx < (int)fb.width && dy < (int)fb.height) {
-                        if (alpha == 255)
-                            put_pixel((uint32_t)dx, (uint32_t)dy, rgb);
-                        else {
-                            uint32_t base = read_framebuffer_rgb((uint32_t)dx,
-                                                                 (uint32_t)dy);
-                            put_pixel((uint32_t)dx, (uint32_t)dy,
-                                      blend_rgb(base, rgb, alpha));
-                        }
-                    }
+                if (dx < 0 || dy < 0 || dx >= (int)fb.width || dy >= (int)fb.height)
+                    continue;
+                source_x_fp = (((px * 2 + 1) * 8 * 128) / glyph_width) - 128;
+                source_y_fp = (((py * 2 + 1) * 16 * 128) / glyph_height) - 128;
+                alpha = glyph_coverage(ch, source_x_fp, source_y_fp);
+                if (alpha == 255) put_pixel((uint32_t)dx, (uint32_t)dy, rgb);
+                else if (alpha) {
+                    uint32_t base = read_framebuffer_rgb((uint32_t)dx, (uint32_t)dy);
+                    put_pixel((uint32_t)dx, (uint32_t)dy, blend_rgb(base, rgb, alpha));
                 }
             }
         }
