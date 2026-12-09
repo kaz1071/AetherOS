@@ -13,13 +13,18 @@ CFLAGS = -m32 -std=gnu11 -ffreestanding -fno-pic -fno-pie \
 
 ISO_ROOT = iso
 
-.PHONY: all iso run clean
+.PHONY: all iso run clean wallpaper
 all: aetheros.iso
 
 boot.o: boot.s
 	$(NASM) -f elf32 boot.s -o boot.o
 
-kernel.o: kernel.c cursor.h
+wallpaper_image.h: tools/png_to_header.py $(wildcard wallpaper.png)
+	python3 tools/png_to_header.py wallpaper.png wallpaper_image.h
+
+wallpaper: wallpaper_image.h
+
+kernel.o: kernel.c cursor.h wallpaper_image.h
 	$(CC) $(CFLAGS) kernel.c -o kernel.o
 
 aetheros.elf: boot.o kernel.o linker.ld
@@ -38,5 +43,5 @@ run: aetheros.iso
 	$(QEMU) -display gtk,grab-on-hover=on,show-cursor=off -boot order=d -m $(QEMU_RAM) -vga std -serial stdio -monitor none -cdrom aetheros.iso
 
 clean:
-	rm -f boot.o kernel.o aetheros.elf aetheros.iso
+	rm -f boot.o kernel.o aetheros.elf aetheros.iso wallpaper_image.h
 	rm -rf $(ISO_ROOT)
