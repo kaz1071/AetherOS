@@ -646,31 +646,12 @@ static int framebuffer_init(uint32_t magic, uint32_t info_address)
     return 0;
 }
 
-static void draw_window(void)
+/* Draw the window's foreground over its already-rendered glass surface. */
+static void draw_window_details(void)
 {
-    const int win_w = WINDOW_WIDTH;
-    const int win_h = WINDOW_HEIGHT;
-    const int win_x = window_x;
-    const int win_y = window_y;
+    const int win_w = WINDOW_WIDTH, win_h = WINDOW_HEIGHT;
+    const int win_x = window_x, win_y = window_y;
 
-    /* Eight low-opacity layers approximate a soft shadow without runtime blur. */
-    {
-        int spread;
-        for (spread = 8; spread >= 1; --spread)
-            darken_rounded_rect(win_x + 7 - spread, win_y + 7 - spread,
-                win_w + spread * 2, win_h + spread * 2,
-                12 + spread, (uint8_t)(3 + (8 - spread) * 2));
-    }
-
-    /* Subtle rounded neon halo, followed by the dim structural glass rim. */
-    rounded_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 18, 3, 0x35104Au);
-    rounded_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 14, 2, 0x00665Fu);
-    rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x2A2440u);
-    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x21143Bu);
-    glass_rect_rounded(win_x + 2, win_y + 2, win_w - 4, win_h - 4,
-                       0x2A2440u, 92, 9);
-
-    /* Frosted title strip, with the same rounded top silhouette. */
     rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 9, 0x38224Fu);
     glass_rect_rounded(win_x + 2, win_y + 2, win_w - 4, 54,
                        0x55466Fu, 105, 9);
@@ -678,18 +659,15 @@ static void draw_window(void)
     fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xC0A5E8u);
     fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x8063A8u);
 
-    /* One-pixel cyan light catch just inside the upper glass rim. */
     draw_hline(win_x + 12, win_y + 2, win_w - 24, 0x6EE7F5u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
     draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
 
-    /* Window title and desktop information. */
     draw_text(win_x + 28, win_y + 16, "AETHEROS DESKTOP", COLOR_WHITE, 3);
     draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 3);
     draw_text(win_x + 28, win_y + (win_h * 43) / 100, "ADAPTIVE FRAMEBUFFER", COLOR_WHITE, 3);
     draw_text(win_x + 28, win_y + (win_h * 57) / 100, "DRAG TITLE BAR TO MOVE", COLOR_MUTED, 3);
 
-    /* Keep the activity strip and labels inside shorter windows too. */
     fill_rect(win_x + 28, win_y + (win_h * 76) / 100, win_w / 3, 4, COLOR_CYAN);
     fill_rect(win_x + 32 + win_w / 3, win_y + (win_h * 76) / 100, win_w / 5, 4, COLOR_MAGENTA);
     fill_rect(win_x + 36 + (win_w * 8) / 15, win_y + (win_h * 76) / 100,
@@ -698,6 +676,32 @@ static void draw_window(void)
     draw_text(win_x + win_w - 170, win_y + (win_h * 86) / 100, "PIXEL GRAPHICS", COLOR_MAGENTA, 2);
 }
 
+/* Re-sample only the moving pane's frosted backdrop at its new screen position. */
+static void refresh_window_glass(void)
+{
+    glass_rect_rounded(window_x + 2, window_y + 2,
+                       WINDOW_WIDTH - 4, WINDOW_HEIGHT - 4,
+                       0x2A2440u, 92, 9);
+    draw_window_details();
+}
+
+static void draw_window(void)
+{
+    const int win_w = WINDOW_WIDTH, win_h = WINDOW_HEIGHT;
+    const int win_x = window_x, win_y = window_y;
+    int spread;
+
+    for (spread = 8; spread >= 1; --spread)
+        darken_rounded_rect(win_x + 7 - spread, win_y + 7 - spread,
+            win_w + spread * 2, win_h + spread * 2,
+            12 + spread, (uint8_t)(3 + (8 - spread) * 2));
+
+    rounded_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 18, 3, 0x35104Au);
+    rounded_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 14, 2, 0x00665Fu);
+    rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x2A2440u);
+    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x21143Bu);
+    refresh_window_glass();
+}
 static void draw_desktop(void)
 {
     /* Static purple-to-indigo wallpaper; no animation or periodic redraws. */
@@ -954,6 +958,8 @@ static void redraw_moved_window(int old_x, int old_y)
     else if (dx < 0)
         clear_desktop_rect(new_left + width, old_top, -dx, height);
 
+    /* Update the glass texture only; do not repaint the desktop or taskbar. */
+    refresh_window_glass();
     draw_mouse_cursor();
 }
 
