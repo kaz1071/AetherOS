@@ -240,15 +240,51 @@ static uint32_t wallpaper_color(int y)
 
 static uint32_t wallpaper_pixel_color(int x, int y)
 {
-    uint32_t color;
-    (void)x;
-    color = wallpaper_color(y);
-    if (y >= 120 && (y & 7) == 0)
-        color = 0x1A0B3Bu;
+    uint32_t color = wallpaper_color(y);
+    int cx = (int)fb.width / 2;
+    int cy = (int)fb.height / 2;
+    int dx = x - cx;
+    int dy = y - cy;
+    int glow_a = 0, glow_b = 0;
+    int diagonal = (x + y / 2) % 173;
+
+    /* Broad color fields give the frosted surface something visible to refract. */
+    {
+        int d2 = (dx * dx) / 3 + (dy * dy) / 2;
+        if (d2 < 150000) glow_a = (150000 - d2) / 1800;
+    }
+    {
+        int ax = x - (int)fb.width * 3 / 4;
+        int ay = y - (int)fb.height * 2 / 3;
+        int d2 = (ax * ax) / 2 + ay * ay;
+        if (d2 < 100000) glow_b = (100000 - d2) / 1500;
+    }
+    if (glow_a > 42) glow_a = 42;
+    if (glow_b > 48) glow_b = 48;
+    {
+        int red = (int)((color >> 16) & 255u) + glow_a + glow_b / 2;
+        int green = (int)((color >> 8) & 255u) + glow_a / 3 + glow_b / 5;
+        int blue = (int)(color & 255u) + glow_a + glow_b;
+        if (red > 255) red = 255;
+        if (green > 255) green = 255;
+        if (blue > 255) blue = 255;
+        color = ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
+    }
+    if (diagonal < 3 && x > (int)fb.width / 5) {
+        uint32_t red = ((color >> 16) & 255u) * 183u / 255u + 26u;
+        uint32_t green = ((color >> 8) & 255u) * 183u / 255u + 18u;
+        uint32_t blue = (color & 255u) * 183u / 255u + 72u;
+        if (red > 255u) red = 255u;
+        if (green > 255u) green = 255u;
+        if (blue > 255u) blue = 255u;
+        color = (red << 16) | (green << 8) | blue;
+    }
+    if (y > 120 && (y & 7) == 0)
+        color = (color & 0xFEFEFEu) >> 1 | 0x100820u;
     return color;
 }
 
-/* Build a 3x3 box-blurred wallpaper once; glass rendering never blurs at runtime. */
+/* Precompute a wider 5x5 frosted backdrop once; pointer movement never blurs. */
 static void build_blurred_wallpaper(void)
 {
     uint32_t x, y;
@@ -256,11 +292,11 @@ static void build_blurred_wallpaper(void)
         for (x = 0; x < fb.width; ++x) {
             uint32_t sum_r = 0, sum_g = 0, sum_b = 0;
             int ox, oy;
-            for (oy = -1; oy <= 1; ++oy) {
+            for (oy = -2; oy <= 2; ++oy) {
                 int sy = (int)y + oy;
                 if (sy < 0) sy = 0;
                 if (sy >= (int)fb.height) sy = (int)fb.height - 1;
-                for (ox = -1; ox <= 1; ++ox) {
+                for (ox = -2; ox <= 2; ++ox) {
                     int sx = (int)x + ox;
                     uint32_t color;
                     if (sx < 0) sx = 0;
@@ -272,16 +308,17 @@ static void build_blurred_wallpaper(void)
                 }
             }
             blurred_wallpaper[y * BLUR_MAX_WIDTH + x] =
-                ((sum_r / 9u) << 16) | ((sum_g / 9u) << 8) | (sum_b / 9u);
+                ((sum_r / 25u) << 16) | ((sum_g / 25u) << 8) | (sum_b / 25u);
         }
     }
 }
 
 static void draw_wallpaper(void)
 {
-    uint32_t y;
+    uint32_t x, y;
     for (y = 0; y < fb.height; ++y)
-        draw_hline(0, (int)y, (int)fb.width, wallpaper_pixel_color(0, (int)y));
+        for (x = 0; x < fb.width; ++x)
+            put_pixel(x, y, wallpaper_pixel_color((int)x, (int)y));
 }
 
 static void draw_outline(int x, int y, int width, int height,
@@ -593,12 +630,12 @@ static void draw_window(void)
     rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x2A2440u);
     rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x21143Bu);
     glass_rect_rounded(win_x + 2, win_y + 2, win_w - 4, win_h - 4,
-                       0x2A2440u, 170, 9);
+                       0x2A2440u, 92, 9);
 
     /* Frosted title strip, with the same rounded top silhouette. */
     rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 9, 0x38224Fu);
     glass_rect_rounded(win_x + 2, win_y + 2, win_w - 4, 54,
-                       0x55466Fu, 150, 9);
+                       0x55466Fu, 105, 9);
     fill_rect(win_x + 12, win_y + 64, win_w - 24, 2, 0x9275B8u);
     fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xC0A5E8u);
     fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x8063A8u);
@@ -629,7 +666,7 @@ static void draw_desktop(void)
     draw_wallpaper();
 
     /* Top status bar: magenta upper glow and cyan lower edge. */
-    glass_rect(0, 0, SCREEN_WIDTH, 76, 0xC49BFFu, 120);
+    glass_rect(0, 0, SCREEN_WIDTH, 76, 0xC49BFFu, 82);
     fill_rect(0, 5, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, 0, SCREEN_WIDTH, 2, COLOR_MAGENTA);
     fill_rect(0, 3, SCREEN_WIDTH, 2, 0x7A145Au);
@@ -642,11 +679,11 @@ static void draw_desktop(void)
     draw_window();
 
     /* Bottom taskbar with a simple launcher button and system label. */
-    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0xC49BFFu, 128);
+    glass_rect(0, TASKBAR_Y, SCREEN_WIDTH, TASKBAR_HEIGHT, 0xC49BFFu, 88);
     fill_rect(0, TASKBAR_Y + 3, SCREEN_WIDTH, 1, 0x75458Du);
     fill_rect(0, TASKBAR_Y, SCREEN_WIDTH, 2, COLOR_CYAN);
     fill_rect(0, TASKBAR_Y + 2, SCREEN_WIDTH, 1, 0x00665Fu);
-    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0xF0C8FFu, 150);
+    glass_rect(18, TASKBAR_Y + 9, 92, 29, 0xF0C8FFu, 105);
     fill_rect(20, TASKBAR_Y + 10, 88, 1, 0xB47CCAu);
     draw_outline(18, TASKBAR_Y + 9, 92, 29, 1, COLOR_MAGENTA);
     draw_text(39, TASKBAR_Y + 15, "MENU", COLOR_WHITE, 2);
