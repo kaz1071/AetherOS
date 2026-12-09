@@ -1078,8 +1078,6 @@ static void redraw_moved_window(int old_x, int old_y)
     int old_left = old_x - 8, old_top = old_y - 8;
     int new_left = window_x - 8, new_top = window_y - 8;
     int width = WINDOW_WIDTH + 16, height = WINDOW_HEIGHT + 16;
-    int x_start = 0, x_end = width, x_step = 1;
-    int y_start = 0, y_end = height, y_step = 1;
     int dx = new_left - old_left, dy = new_top - old_top;
 
     /* Window bounds keep this copy wholly inside the framebuffer. */
