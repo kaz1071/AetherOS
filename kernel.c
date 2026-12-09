@@ -451,15 +451,19 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                 inside_rounded_rect(px, py, x, y, width, height, radius)) {
                 int rel_y = py - y;
                 int rel_x = px - x;
-                int sample_x = px + (rel_y < height / 2 ? 3 : -3);
-                int sample_y = py + (rel_x < width / 2 ? -1 : 1);
+                /* Sample the stationary desktop backdrop in screen coordinates.
+                 * Never offset from the pane's local coordinates: that makes
+                 * the wallpaper appear attached to, and move with, the window.
+                 */
+                int sample_x = px;
+                int sample_y = py;
                 int falloff = height > 0 ? (rel_y * 14 / height) : 0;
                 int glass_alpha = (int)alpha / 2 + 18 - falloff;
                 uint32_t base;
                 uint32_t surface;
                 int sheen;
 
-                /* A tiny offset through the pre-blurred backdrop simulates refraction. */
+                /* Clamp the absolute screen-space backdrop sample. */
                 if (sample_x < 0) sample_x = 0;
                 if (sample_y < 0) sample_y = 0;
                 if (sample_x >= (int)fb.width) sample_x = (int)fb.width - 1;
@@ -911,41 +915,20 @@ static void clear_desktop_rect(int x, int y, int width, int height)
 
 static void redraw_moved_window(int old_x, int old_y)
 {
-    int old_left = old_x - 8, old_top = old_y - 8;
-    int new_left = window_x - 8, new_top = window_y - 8;
-    int width = WINDOW_WIDTH + 16, height = WINDOW_HEIGHT + 16;
-    int x_start = 0, x_end = width, x_step = 1;
-    int y_start = 0, y_end = height, y_step = 1;
-    int row, col;
-    int dx = new_left - old_left, dy = new_top - old_top;
+    int old_left = old_x - 8;
+    int old_top = old_y - 8;
+    int width = WINDOW_WIDTH + 16;
+    int height = WINDOW_HEIGHT + 16;
 
-    if (dy > 0) { y_start = height - 1; y_end = -1; y_step = -1; }
-    else if (dy == 0 && dx > 0) { x_start = width - 1; x_end = -1; x_step = -1; }
-
-    for (row = y_start; row != y_end; row += y_step) {
-        for (col = x_start; col != x_end; col += x_step) {
-            int sx = old_left + col, sy = old_top + row;
-            int tx = new_left + col, ty = new_top + row;
-            if (sx >= 0 && sy >= 0 && tx >= 0 && ty >= 0 &&
-                sx < (int)fb.width && tx < (int)fb.width &&
-                sy < (int)fb.height && ty < (int)fb.height) {
-                write_raw_pixel((uint32_t)tx, (uint32_t)ty,
-                                read_framebuffer_rgb((uint32_t)sx, (uint32_t)sy));
-            }
-        }
-    }
-
-    /* Restore only the portions of the old window footprint now uncovered. */
-    if (dy > 0)
-        clear_desktop_rect(old_left, old_top, width, dy);
-    else if (dy < 0)
-        clear_desktop_rect(old_left, new_top + height, width, -dy);
-
-    if (dx > 0)
-        clear_desktop_rect(old_left, old_top, dx, height);
-    else if (dx < 0)
-        clear_desktop_rect(new_left + width, old_top, -dx, height);
-
+    /*
+     * Do not translate the old framebuffer pixels: that carries the old
+     * wallpaper sample along with the glass pane. Restore the old footprint
+     * from the fixed desktop background, then render the pane at its new
+     * screen position so each glass pixel samples the stationary backdrop.
+     * This repaints only the window footprint, never the whole desktop.
+     */
+    clear_desktop_rect(old_left, old_top, width, height);
+    draw_window();
     draw_mouse_cursor();
 }
 
