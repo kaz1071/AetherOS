@@ -450,7 +450,12 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                 inside_rounded_rect(px, py, x, y, width, height, radius)) {
                 uint32_t base = blurred_wallpaper[(uint32_t)py * BLUR_MAX_WIDTH +
                                                   (uint32_t)px];
-                put_pixel((uint32_t)px, (uint32_t)py, blend_rgb(base, tint, alpha));
+                int rel = py - y;
+                int falloff = height > 0 ? (rel * 12 / height) : 0;
+                int glass_alpha = (int)alpha - falloff;
+                if (glass_alpha < 0) glass_alpha = 0;
+                put_pixel((uint32_t)px, (uint32_t)py,
+                          blend_rgb(base, tint, (uint8_t)glass_alpha));
             }
         }
     }
@@ -865,15 +870,14 @@ static void write_raw_pixel(uint32_t x, uint32_t y, uint32_t value)
 
 static void clear_desktop_rect(int x, int y, int width, int height)
 {
-    int row;
+    int row, col;
     if (width <= 0 || height <= 0)
         return;
-    for (row = y; row < y + height; ++row) {
-        uint32_t color = wallpaper_color(row);
-        if (row >= 120 && (row & 7) == 0)
-            color = 0x1A0B3Bu;
-        draw_hline(x, row, width, color);
-    }
+    for (row = y; row < y + height; ++row)
+        for (col = x; col < x + width; ++col)
+            if (col >= 0 && row >= 0)
+                put_pixel((uint32_t)col, (uint32_t)row,
+                          wallpaper_pixel_color(col, row));
 }
 
 static void redraw_moved_window(int old_x, int old_y)
