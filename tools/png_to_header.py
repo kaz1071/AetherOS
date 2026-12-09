@@ -12,7 +12,6 @@ def empty_header():
         "#ifndef WALLPAPER_IMAGE_H\n#define WALLPAPER_IMAGE_H\n"
         "#define WALLPAPER_IMAGE_WIDTH 0u\n"
         "#define WALLPAPER_IMAGE_HEIGHT 0u\n"
-        "static const unsigned short wallpaper_image[1] = { 0 };\n"
         "#endif\n",
         encoding="ascii",
     )
