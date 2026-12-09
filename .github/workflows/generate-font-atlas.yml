@@ -1,0 +1,68 @@
+name: Generate validated Inter font atlas
+
+on:
+  push:
+    branches:
+      - pixel-graphics
+    paths:
+      - "kernel.c"
+      - "font_inter.h"
+      - "tools/generate_font_inter.py"
+      - ".github/workflows/generate-font-atlas.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  generate-atlas:
+    if: "!contains(github.event.head_commit.message, '[font-atlas-generated]')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source snapshot
+        run: |
+          curl --fail --location --silent --show-error \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" \
+            --output source.tar.gz
+          mkdir source
+          tar -xzf source.tar.gz --strip-components=1 -C source
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install image rasterizer
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: Download Inter variable font
+        run: |
+          curl --fail --location --silent --show-error \
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" \
+            --output Inter.ttf
+
+      - name: Generate and validate atlas
+        run: |
+          python source/tools/generate_font_inter.py Inter.ttf font_inter.h
+          test -s font_inter.h
+
+      - name: Commit generated atlas to pixel-graphics
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'font_inter.h';
+            const current = await github.rest.repos.getContent({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              path,
+              ref: 'pixel-graphics'
+            });
+            await github.rest.repos.createOrUpdateFileContents({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              path,
+              message: 'Generate verified Inter Display atlas [font-atlas-generated]',
+              content: fs.readFileSync(path).toString('base64'),
+              sha: current.data.sha,
+              branch: 'pixel-graphics'
+            });
