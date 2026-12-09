@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate a validated 2-bit Inter glyph atlas for the AetherOS kernel."""
+"""Generate a validated 2-bit Inter glyph atlas for the AetherOS kernel.
+
+The output is verified before it is written to the repository.
+"""
 import base64
 import sys
 from pathlib import Path
