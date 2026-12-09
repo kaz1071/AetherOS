@@ -436,7 +436,7 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                 int cy = ry * 2 - height;
                 int span = width > height ? width : height;
                 int nx, ny, radial, bend_x, bend_y, sx, sy;
-                                int nearest = rx;
+                int nearest = rx;
                 int edge_light, top_reflection, side_reflection;
                 int glass_alpha;
                 uint32_t backdrop, surface;
