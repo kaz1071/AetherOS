@@ -480,12 +480,89 @@ static void darken_rounded_rect(int x, int y, int width, int height,
     }
 }
 
-/* Smooth bitmap typography using the bundled 8x16 ASCII font.
- * Bilinear coverage softens the edges while keeping glyph shapes reliable.
+/* Inter Display atlas: 14x18 glyphs with four coverage levels.
+ * Decode the compact RLE atlas once, then render smooth glyph edges.
  */
-#include "font8x16_basic.h"
+#include "font_inter.h"
 
-static uint8_t glyph_coverage(uint8_t ch, int x_fp, int y_fp)
+static uint8_t font_inter_rle[FONT_INTER_RLE_SIZE];
+static int font_inter_ready;
+
+static int font_base64_value(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z') return (int)(c - 'A');
+    if (c >= 'a' && c <= 'z') return (int)(c - 'a') + 26;
+    if (c >= '0' && c <= '9') return (int)(c - '0') + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static void font_inter_init(void)
+{
+    uint32_t input = 0;
+    uint32_t output = 0;
+    if (font_inter_ready) return;
+
+    while (font_inter_rle_b64[input] && output < FONT_INTER_RLE_SIZE) {
+        unsigned char ca = (unsigned char)font_inter_rle_b64[input++];
+        unsigned char cb = (unsigned char)font_inter_rle_b64[input++];
+        unsigned char cc = (unsigned char)font_inter_rle_b64[input++];
+        unsigned char cd = (unsigned char)font_inter_rle_b64[input++];
+        int a = font_base64_value(ca);
+        int b = font_base64_value(cb);
+        int c = (cc == '=') ? 0 : font_base64_value(cc);
+        int d = (cd == '=') ? 0 : font_base64_value(cd);
+        uint32_t value;
+        if (a < 0 || b < 0 || c < 0 || d < 0) break;
+        value = ((uint32_t)a << 18) | ((uint32_t)b << 12) |
+                ((uint32_t)c << 6) | (uint32_t)d;
+        font_inter_rle[output++] = (uint8_t)(value >> 16);
+        if (cc != '=' && output < FONT_INTER_RLE_SIZE)
+            font_inter_rle[output++] = (uint8_t)(value >> 8);
+        if (cd != '=' && output < FONT_INTER_RLE_SIZE)
+            font_inter_rle[output++] = (uint8_t)value;
+    }
+    font_inter_ready = (output == FONT_INTER_RLE_SIZE);
+}
+
+static uint8_t font_glyph_index(uint8_t ch)
+{
+    if (ch >= 'a' && ch <= 'z') ch = (uint8_t)(ch - 'a' + 'A');
+    if (ch == ' ') return 0;
+    if (ch >= '0' && ch <= '9') return (uint8_t)(1 + ch - '0');
+    if (ch >= 'A' && ch <= 'Z') return (uint8_t)(11 + ch - 'A');
+    return 37;
+}
+
+static void font_expand_glyph(uint8_t index, uint8_t glyph[63])
+{
+    uint32_t pos = font_inter_offsets[index];
+    uint32_t end = font_inter_offsets[index + 1];
+    uint32_t pixel = 0;
+    uint32_t i;
+    for (i = 0; i < 63u; ++i) glyph[i] = 0;
+    while (pos < end && pixel < (FONT_INTER_CELL_W * FONT_INTER_CELL_H)) {
+        uint8_t run = font_inter_rle[pos++];
+        uint8_t coverage = (uint8_t)(run >> 6);
+        uint32_t count = (uint32_t)(run & 63u) + 1u;
+        while (count-- && pixel < (FONT_INTER_CELL_W * FONT_INTER_CELL_H)) {
+            uint32_t shift = 6u - ((pixel & 3u) * 2u);
+            glyph[pixel >> 2] |= (uint8_t)(coverage << shift);
+            ++pixel;
+        }
+    }
+}
+
+static uint8_t font_glyph_pixel(const uint8_t glyph[63], int x, int y)
+{
+    uint32_t pixel = (uint32_t)y * FONT_INTER_CELL_W + (uint32_t)x;
+    uint8_t packed = glyph[pixel >> 2];
+    uint8_t coverage = (uint8_t)((packed >> (6u - ((pixel & 3u) * 2u))) & 3u);
+    return (uint8_t)(coverage * 85u);
+}
+
+static uint8_t glyph_coverage(const uint8_t glyph[63], int x_fp, int y_fp)
 {
     int x0 = x_fp >> 8, y0 = y_fp >> 8;
     int fx = x_fp & 255, fy = y_fp & 255;
@@ -493,14 +570,14 @@ static uint8_t glyph_coverage(uint8_t ch, int x_fp, int y_fp)
     int a, b, c, d, top, bottom;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
-    if (x1 > 7) x1 = 7;
-    if (y1 > 15) y1 = 15;
-    if (x0 > 7) x0 = 7;
-    if (y0 > 15) y0 = 15;
-    a = (font8x16_basic[ch][y0] & (0x80u >> x0)) ? 255 : 0;
-    b = (font8x16_basic[ch][y0] & (0x80u >> x1)) ? 255 : 0;
-    c = (font8x16_basic[ch][y1] & (0x80u >> x0)) ? 255 : 0;
-    d = (font8x16_basic[ch][y1] & (0x80u >> x1)) ? 255 : 0;
+    if (x0 >= (int)FONT_INTER_CELL_W) x0 = (int)FONT_INTER_CELL_W - 1;
+    if (y0 >= (int)FONT_INTER_CELL_H) y0 = (int)FONT_INTER_CELL_H - 1;
+    if (x1 >= (int)FONT_INTER_CELL_W) x1 = (int)FONT_INTER_CELL_W - 1;
+    if (y1 >= (int)FONT_INTER_CELL_H) y1 = (int)FONT_INTER_CELL_H - 1;
+    a = font_glyph_pixel(glyph, x0, y0);
+    b = font_glyph_pixel(glyph, x1, y0);
+    c = font_glyph_pixel(glyph, x0, y1);
+    d = font_glyph_pixel(glyph, x1, y1);
     top = (a * (256 - fx) + b * fx) >> 8;
     bottom = (c * (256 - fx) + d * fx) >> 8;
     return (uint8_t)((top * (256 - fy) + bottom * fy) >> 8);
@@ -511,14 +588,18 @@ static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
     int origin_x = x;
     int glyph_width, glyph_height, advance;
     if (scale < 2) scale = 2;
-    glyph_width = 4 * scale;
-    glyph_height = 8 * scale;
-    advance = glyph_width + 3;
+    glyph_width = 7 * scale;
+    glyph_height = 9 * scale;
+    advance = 8 * scale;
+    font_inter_init();
+    if (!font_inter_ready) return;
+
     while (*text) {
         uint8_t ch = (uint8_t)*text++;
+        uint8_t glyph[63];
         int px, py;
-        if (ch == '\n') { y += glyph_height + 4; x = origin_x; continue; }
-        if (ch >= 128u) ch = '?';
+        if (ch == '\n') { y += glyph_height + scale; x = origin_x; continue; }
+        font_expand_glyph(font_glyph_index(ch), glyph);
         for (py = 0; py < glyph_height; ++py) {
             for (px = 0; px < glyph_width; ++px) {
                 int dx = x + px, dy = y + py;
@@ -526,9 +607,11 @@ static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
                 uint8_t alpha;
                 if (dx < 0 || dy < 0 || dx >= (int)fb.width || dy >= (int)fb.height)
                     continue;
-                source_x_fp = (((px * 2 + 1) * 8 * 128) / glyph_width) - 128;
-                source_y_fp = (((py * 2 + 1) * 16 * 128) / glyph_height) - 128;
-                alpha = glyph_coverage(ch, source_x_fp, source_y_fp);
+                source_x_fp = (((px * 2 + 1) * (int)FONT_INTER_CELL_W * 128) /
+                               glyph_width) - 128;
+                source_y_fp = (((py * 2 + 1) * (int)FONT_INTER_CELL_H * 128) /
+                               glyph_height) - 128;
+                alpha = glyph_coverage(glyph, source_x_fp, source_y_fp);
                 if (alpha == 255) put_pixel((uint32_t)dx, (uint32_t)dy, rgb);
                 else if (alpha) {
                     uint32_t base = read_framebuffer_rgb((uint32_t)dx, (uint32_t)dy);
