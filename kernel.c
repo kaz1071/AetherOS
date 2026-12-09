@@ -1217,6 +1217,10 @@ static void copy_framebuffer_rows(int old_left, int old_top,
 static void refresh_window_glass_fast(void)
 {
     int x, y;
+    int buffer_left = window_x - 8;
+    int buffer_top = window_y - 8;
+    int buffer_width = WINDOW_WIDTH + 16;
+    int buffer_height = WINDOW_HEIGHT + 16;
     int left = window_x + 2;
     int top = window_y + 2;
     int width = WINDOW_WIDTH - 4;
@@ -1224,6 +1228,22 @@ static void refresh_window_glass_fast(void)
     int span = width > height ? width : height;
 
     if (span < 1) return;
+
+    /*
+     * Drag refresh must use the same off-screen path as the initial draw.
+     * Seed the buffer with the already-moved window/shadow pixels first.
+     */
+    for (y = 0; y < buffer_height; ++y) {
+        for (x = 0; x < buffer_width; ++x) {
+            window_backbuffer[(uint32_t)y * WINDOW_BUFFER_WIDTH +
+                              (uint32_t)x] =
+                read_framebuffer_rgb((uint32_t)(buffer_left + x),
+                                     (uint32_t)(buffer_top + y));
+        }
+    }
+    active_render_buffer = window_backbuffer;
+    active_render_origin_x = buffer_left;
+    active_render_origin_y = buffer_top;
 
     for (y = 0; y < height; ++y) {
         for (x = 0; x < width; ++x) {
@@ -1267,6 +1287,17 @@ static void refresh_window_glass_fast(void)
 
     /* Restore the fixed foreground after the moving backdrop is resampled. */
     draw_window_details();
+
+    /* Publish the completed drag frame only after all glass pixels are ready. */
+    active_render_buffer = NULL;
+    for (y = 0; y < buffer_height; ++y) {
+        for (x = 0; x < buffer_width; ++x) {
+            put_pixel((uint32_t)(buffer_left + x),
+                      (uint32_t)(buffer_top + y),
+                      window_backbuffer[(uint32_t)y * WINDOW_BUFFER_WIDTH +
+                                        (uint32_t)x]);
+        }
+    }
 }
 
 /*
