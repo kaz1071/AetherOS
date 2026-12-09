@@ -480,8 +480,8 @@ static void darken_rounded_rect(int x, int y, int width, int height,
     }
 }
 
-/* Inter Display atlas: 14x18 glyphs with four coverage levels.
- * Decode the compact RLE atlas once, then render smooth glyph edges.
+/* Inter Display atlas: 28x36 high-resolution glyphs with four coverage levels.
+ * Decode once; the 2x source raster keeps scaled text crisp without blur.
  */
 #include "font_inter.h"
 
@@ -535,13 +535,13 @@ static uint8_t font_glyph_index(uint8_t ch)
     return 37;
 }
 
-static int font_expand_glyph(uint8_t index, uint8_t glyph[63])
+static int font_expand_glyph(uint8_t index, uint8_t glyph[252])
 {
     uint32_t pos = font_inter_offsets[index];
     uint32_t end = font_inter_offsets[index + 1];
     uint32_t pixel = 0;
     uint32_t i;
-    for (i = 0; i < 63u; ++i) glyph[i] = 0;
+    for (i = 0; i < 252u; ++i) glyph[i] = 0;
     while (pos < end && pixel < (FONT_INTER_CELL_W * FONT_INTER_CELL_H)) {
         uint8_t run = font_inter_rle[pos++];
         uint8_t coverage = (uint8_t)(run >> 6);
@@ -555,7 +555,7 @@ static int font_expand_glyph(uint8_t index, uint8_t glyph[63])
     return (pixel == (FONT_INTER_CELL_W * FONT_INTER_CELL_H));
 }
 
-static uint8_t font_glyph_pixel(const uint8_t glyph[63], int x, int y)
+static uint8_t font_glyph_pixel(const uint8_t glyph[252], int x, int y)
 {
     uint32_t pixel = (uint32_t)y * FONT_INTER_CELL_W + (uint32_t)x;
     uint8_t packed = glyph[pixel >> 2];
@@ -563,7 +563,7 @@ static uint8_t font_glyph_pixel(const uint8_t glyph[63], int x, int y)
     return (uint8_t)(coverage * 85u);
 }
 
-static uint8_t glyph_coverage(const uint8_t glyph[63], int x_fp, int y_fp)
+static uint8_t glyph_coverage(const uint8_t glyph[252], int x_fp, int y_fp)
 {
     int x0 = x_fp >> 8, y0 = y_fp >> 8;
     int fx = x_fp & 255, fy = y_fp & 255;
@@ -597,7 +597,7 @@ static void draw_text(int x, int y, const char *text, uint32_t rgb, int scale)
 
     while (*text) {
         uint8_t ch = (uint8_t)*text++;
-        uint8_t glyph[63];
+        uint8_t glyph[252];
         int px, py;
         if (ch == '\n') { y += glyph_height + scale; x = origin_x; continue; }
         if (!font_expand_glyph(font_glyph_index(ch), glyph)) { x += advance; continue; }
