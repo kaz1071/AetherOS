@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "cursor.h"
+#include "wallpaper_image.h"
 
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002u
 #define MULTIBOOT_INFO_FRAMEBUFFER (1u << 12)
@@ -242,6 +243,33 @@ static uint32_t wallpaper_color(int y)
 
 static uint32_t wallpaper_pixel_color(int x, int y)
 {
+#if WALLPAPER_IMAGE_WIDTH > 0
+    uint32_t source_x, source_y;
+    uint32_t crop_width, crop_height;
+
+    /* Scale-to-cover while preserving the image's aspect ratio. */
+    if ((uint64_t)WALLPAPER_IMAGE_WIDTH * fb.height >
+        (uint64_t)WALLPAPER_IMAGE_HEIGHT * fb.width) {
+        crop_width = (uint32_t)WALLPAPER_IMAGE_HEIGHT * fb.width / fb.height;
+        source_x = ((uint32_t)x * crop_width / fb.width) +
+                   (WALLPAPER_IMAGE_WIDTH - crop_width) / 2u;
+        source_y = (uint32_t)y * WALLPAPER_IMAGE_HEIGHT / fb.height;
+    } else {
+        crop_height = (uint32_t)WALLPAPER_IMAGE_WIDTH * fb.height / fb.width;
+        source_x = (uint32_t)x * WALLPAPER_IMAGE_WIDTH / fb.width;
+        source_y = ((uint32_t)y * crop_height / fb.height) +
+                   (WALLPAPER_IMAGE_HEIGHT - crop_height) / 2u;
+    }
+    if (source_x >= WALLPAPER_IMAGE_WIDTH) source_x = WALLPAPER_IMAGE_WIDTH - 1u;
+    if (source_y >= WALLPAPER_IMAGE_HEIGHT) source_y = WALLPAPER_IMAGE_HEIGHT - 1u;
+    {
+        uint16_t pixel = wallpaper_image[source_y * WALLPAPER_IMAGE_WIDTH + source_x];
+        uint32_t red = ((pixel >> 11) & 31u) * 255u / 31u;
+        uint32_t green = ((pixel >> 5) & 63u) * 255u / 63u;
+        uint32_t blue = (pixel & 31u) * 255u / 31u;
+        return (red << 16) | (green << 8) | blue;
+    }
+#else
     uint32_t color = wallpaper_color(y);
     int cx = (int)fb.width * 2 / 3;
     int cy = (int)fb.height / 3;
@@ -259,6 +287,7 @@ static uint32_t wallpaper_pixel_color(int x, int y)
     if (green > 255) green = 255;
     if (blue > 255) blue = 255;
     return ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
+#endif
 }
 
 /* Precompute a wider 5x5 frosted backdrop once; pointer movement never blurs. */
@@ -439,8 +468,8 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                 int nx, ny, radial, bend_x, bend_y, sx, sy;
                 int nearest = rx;
                 int edge_light, top_reflection, side_reflection;
-                int glass_alpha;
-                uint32_t backdrop, surface;
+                int glass_alpha, edge_distance, blur_strength;
+                uint32_t sharp_backdrop, backdrop, surface;
 
                 if (span < 1) span = 1;
                 /* Fixed-point normalized coordinates avoid floating point in the kernel. */
@@ -451,10 +480,10 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                 /* Strongest optical bend is near the rounded perimeter, not the center. */
                 bend_x = (nx * radial) / 180;
                 bend_y = (ny * radial) / 220;
-                if (bend_x > 4) bend_x = 4;
-                if (bend_x < -4) bend_x = -4;
-                if (bend_y > 3) bend_y = 3;
-                if (bend_y < -3) bend_y = -3;
+                if (bend_x > 7) bend_x = 7;
+                if (bend_x < -7) bend_x = -7;
+                if (bend_y > 5) bend_y = 5;
+                if (bend_y < -5) bend_y = -5;
                 sx = px + bend_x;
                 sy = py + bend_y;
                 if (sx < 0) sx = 0;
@@ -462,23 +491,27 @@ static void glass_rect_rounded(int x, int y, int width, int height,
                 if (sx >= (int)fb.width) sx = (int)fb.width - 1;
                 if (sy >= (int)fb.height) sy = (int)fb.height - 1;
 
+                sharp_backdrop = wallpaper_pixel_color(sx, sy);
                 backdrop = blurred_wallpaper[(uint32_t)sy * BLUR_MAX_WIDTH +
                                              (uint32_t)sx];
 
-                /* Clearer through the center; denser at the optical edge. */
+                /* Clear center detail; let the perimeter carry a little frost. */
+                edge_distance = rx;
+                if (width - 1 - rx < edge_distance)
+                    edge_distance = width - 1 - rx;
+                if (ry < edge_distance) edge_distance = ry;
+                if (height - 1 - ry < edge_distance)
+                    edge_distance = height - 1 - ry;
+                blur_strength = edge_distance < 12 ? 10 + (12 - edge_distance) * 4 : 10;
+                if (blur_strength > 58) blur_strength = 58;
+                backdrop = blend_rgb(sharp_backdrop, backdrop, (uint8_t)blur_strength);
+
                 {
-                    int edge_distance = rx;
-                    int edge_gain;
-                    if (width - 1 - rx < edge_distance)
-                        edge_distance = width - 1 - rx;
-                    if (ry < edge_distance) edge_distance = ry;
-                    if (height - 1 - ry < edge_distance)
-                        edge_distance = height - 1 - ry;
-                    edge_gain = edge_distance < 9 ? (9 - edge_distance) * 3 : 0;
-                    glass_alpha = (int)alpha / 4 + 8 - (ry * 3 / height) + edge_gain;
+                    int edge_gain = edge_distance < 9 ? (9 - edge_distance) * 3 : 0;
+                    glass_alpha = (int)alpha / 6 + 7 - (ry * 2 / height) + edge_gain;
                 }
-                if (glass_alpha < 14) glass_alpha = 14;
-                if (glass_alpha > 72) glass_alpha = 72;
+                if (glass_alpha < 10) glass_alpha = 10;
+                if (glass_alpha > 58) glass_alpha = 58;
                 surface = blend_rgb(backdrop, tint, (uint8_t)glass_alpha);
 
                 /* Large, soft reflection from an imaginary overhead light source. */
