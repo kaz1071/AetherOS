@@ -61,8 +61,8 @@ typedef struct {
 static framebuffer_t fb;
 
 /* A bounded RGB backing store keeps the frosted-glass blur precomputed. */
-#define BLUR_MAX_WIDTH  1024u
-#define BLUR_MAX_HEIGHT 768u
+#define BLUR_MAX_WIDTH  1280u
+#define BLUR_MAX_HEIGHT 800u
 static uint32_t blurred_wallpaper[BLUR_MAX_WIDTH * BLUR_MAX_HEIGHT];
 
 #define WINDOW_WIDTH ((int)(fb.width > 800u ? 720u : fb.width - 80u))
@@ -124,13 +124,13 @@ static void serial_hex(uint32_t value)
 
 
 /* Cyberpunk palette (RGB888). */
-#define COLOR_BG       0x0D0221u
-#define COLOR_PANEL    0x160B2Du
-#define COLOR_BAR      0x190A32u
-#define COLOR_CYAN     0x00F5D4u
-#define COLOR_MAGENTA  0xFF007Fu
-#define COLOR_WHITE    0xEDE7FFu
-#define COLOR_MUTED    0x9B8EBDu
+#define COLOR_BG       0x0B1220u
+#define COLOR_PANEL    0x151E2Du
+#define COLOR_BAR      0x1B2638u
+#define COLOR_CYAN     0x82B7F0u
+#define COLOR_MAGENTA  0x9B9FC7u
+#define COLOR_WHITE    0xEAF0FAu
+#define COLOR_MUTED    0x9AA9BCu
 
 static void halt_forever(void)
 {
@@ -630,16 +630,16 @@ static void draw_window_details(void)
     const int win_w = WINDOW_WIDTH, win_h = WINDOW_HEIGHT;
     const int win_x = window_x, win_y = window_y;
 
-    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 9, 0x38224Fu);
+    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, 54, 9, 0x25364Au);
     glass_rect_rounded(win_x + 2, win_y + 2, win_w - 4, 54,
-                       0x55466Fu, 105, 9);
-    fill_rect(win_x + 12, win_y + 64, win_w - 24, 2, 0x9275B8u);
-    fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xC0A5E8u);
-    fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x8063A8u);
+                       0x40536Bu, 105, 9);
+    fill_rect(win_x + 12, win_y + 64, win_w - 24, 2, 0x506B89u);
+    fill_rect(win_x + 12, win_y + 67, win_w / 4, 1, 0xB6CBE4u);
+    fill_rect(win_x + win_w - 34, win_y + 12, 2, 32, 0x617B98u);
 
     draw_hline(win_x + 12, win_y + 2, win_w - 24, 0x6EE7F5u);
     draw_hline(win_x + 2, win_y + 55, win_w - 4, COLOR_MAGENTA);
-    draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x684080u);
+    draw_hline(win_x + 12, win_y + 58, win_w - 24, 0x40536Bu);
 
     draw_text(win_x + 28, win_y + 16, "AETHEROS DESKTOP", COLOR_WHITE, 3);
     draw_text(win_x + 28, win_y + win_h / 4, "GRAPHICS MODE ACTIVE", COLOR_CYAN, 3);
@@ -659,7 +659,7 @@ static void refresh_window_glass(void)
 {
     glass_rect_rounded(window_x + 2, window_y + 2,
                        WINDOW_WIDTH - 4, WINDOW_HEIGHT - 4,
-                       0x2A2440u, 92, 9);
+                       0x202D40u, 92, 9);
     draw_window_details();
 }
 
@@ -674,10 +674,10 @@ static void draw_window(void)
             win_w + spread * 2, win_h + spread * 2,
             12 + spread, (uint8_t)(3 + (8 - spread) * 2));
 
-    rounded_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 18, 3, 0x35104Au);
-    rounded_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 14, 2, 0x00665Fu);
+    rounded_outline(win_x - 8, win_y - 8, win_w + 16, win_h + 16, 18, 3, 0x24364Au);
+    rounded_outline(win_x - 4, win_y - 4, win_w + 8, win_h + 8, 14, 2, 0x405A75u);
     rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x2A2440u);
-    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x21143Bu);
+    rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x1A2638u);
     refresh_window_glass();
 }
 static void draw_desktop(void)
