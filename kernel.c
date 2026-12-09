@@ -891,16 +891,6 @@ static void redraw_desktop(void)
  * the newly exposed desktop strips are painted; the window is never redrawn
  * during a drag, avoiding the large flashing repaint.
  */
-static void write_raw_pixel(uint32_t x, uint32_t y, uint32_t value)
-{
-    volatile uint8_t *p = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
-    p[0] = (uint8_t)value;
-    p[1] = (uint8_t)(value >> 8);
-    p[2] = (uint8_t)(value >> 16);
-    if (fb.bpp == 32)
-        p[3] = (uint8_t)(value >> 24);
-}
-
 static void clear_desktop_rect(int x, int y, int width, int height)
 {
     int row, col;
