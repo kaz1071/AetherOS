@@ -22,7 +22,7 @@ if hasattr(font, "get_variation_axes"):
     values = []
     for axis in axes:
         raw_name = axis.get("name", "")
-        name = raw_name.decode("utf-8", "ignore").lower() if isinstance(raw_name, bytes) else raw_name.lower()
+        name = (raw_name if isinstance(raw_name, str) else bytes(raw_name).decode("utf-8", "ignore")).lower()
         if "optical" in name:
             values.append(14)
         elif "weight" in name:
