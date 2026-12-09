@@ -63,6 +63,14 @@ typedef struct {
 
 static framebuffer_t fb;
 
+/* The decorated window is rendered off-screen, then copied to the display. */
+#define WINDOW_BUFFER_WIDTH  856u
+#define WINDOW_BUFFER_HEIGHT 516u
+static uint32_t window_backbuffer[WINDOW_BUFFER_WIDTH * WINDOW_BUFFER_HEIGHT];
+static uint32_t *active_render_buffer;
+static int active_render_origin_x;
+static int active_render_origin_y;
+
 /* A bounded RGB backing store keeps the frosted-glass blur precomputed. */
 #define BLUR_MAX_WIDTH  1280u
 #define BLUR_MAX_HEIGHT 800u
@@ -169,6 +177,18 @@ static void put_pixel(uint32_t x, uint32_t y, uint32_t rgb)
     if (x >= fb.width || y >= fb.height)
         return;
 
+    if (active_render_buffer) {
+        int local_x = (int)x - active_render_origin_x;
+        int local_y = (int)y - active_render_origin_y;
+        if (local_x >= 0 && local_y >= 0 &&
+            local_x < (int)WINDOW_BUFFER_WIDTH &&
+            local_y < (int)WINDOW_BUFFER_HEIGHT) {
+            active_render_buffer[(uint32_t)local_y * WINDOW_BUFFER_WIDTH +
+                                 (uint32_t)local_x] = rgb & 0x00FFFFFFu;
+        }
+        return;
+    }
+
     pixel = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
     packed = pack_rgb(rgb);
     if (fb.bpp == 24) {
@@ -200,6 +220,16 @@ static uint32_t read_framebuffer_rgb(uint32_t x, uint32_t y)
     uint32_t packed;
     if (x >= fb.width || y >= fb.height)
         return 0;
+
+    if (active_render_buffer) {
+        int local_x = (int)x - active_render_origin_x;
+        int local_y = (int)y - active_render_origin_y;
+        if (local_x >= 0 && local_y >= 0 &&
+            local_x < (int)WINDOW_BUFFER_WIDTH &&
+            local_y < (int)WINDOW_BUFFER_HEIGHT)
+            return active_render_buffer[(uint32_t)local_y * WINDOW_BUFFER_WIDTH +
+                                        (uint32_t)local_x];
+    }
 
     pixel = fb.memory + y * fb.pitch + x * (fb.bpp / 8u);
     packed = (uint32_t)pixel[0] |
@@ -882,7 +912,14 @@ static void draw_window(void)
 {
     const int win_w = WINDOW_WIDTH, win_h = WINDOW_HEIGHT;
     const int win_x = window_x, win_y = window_y;
-    int spread;
+    const int buffer_x = win_x - 8, buffer_y = win_y - 8;
+    const int buffer_width = win_w + 16, buffer_height = win_h + 16;
+    int spread, x, y;
+
+    /* Render every layer, including refraction and text, away from the screen. */
+    active_render_buffer = window_backbuffer;
+    active_render_origin_x = buffer_x;
+    active_render_origin_y = buffer_y;
 
     for (spread = 8; spread >= 1; --spread)
         darken_rounded_rect(win_x + 7 - spread, win_y + 7 - spread,
@@ -894,6 +931,16 @@ static void draw_window(void)
     rounded_fill_rect(win_x, win_y, win_w, win_h, 11, 0x202D40u);
     rounded_fill_rect(win_x + 2, win_y + 2, win_w - 4, win_h - 4, 9, 0x1A2638u);
     refresh_window_glass();
+
+    /* Publish the completed image in one fast framebuffer pass. */
+    active_render_buffer = NULL;
+    for (y = 0; y < buffer_height; ++y) {
+        for (x = 0; x < buffer_width; ++x) {
+            uint32_t rgb = window_backbuffer[(uint32_t)y * WINDOW_BUFFER_WIDTH +
+                                             (uint32_t)x];
+            put_pixel((uint32_t)(buffer_x + x), (uint32_t)(buffer_y + y), rgb);
+        }
+    }
 }
 static void draw_desktop(void)
 {
