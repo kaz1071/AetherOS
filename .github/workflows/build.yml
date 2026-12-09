@@ -11,10 +11,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
+      - name: Download source
+        run: |
+          curl -fL "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" -o /tmp/aetheros-source.tar.gz
+          tar -xzf /tmp/aetheros-source.tar.gz --strip-components=1
 
       - name: Install toolchain
         run: |
